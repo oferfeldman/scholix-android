@@ -718,6 +718,9 @@ fun AddPlatformSheet(
                 )
 
                 Spacer(Modifier.height(12.dp))
+                // Webtop's own page, for when it asks for more than a password.
+                com.feldman.scholix.ui.components.WebtopPageSignInButton(enabled = !isLoading,
+                    onSignedIn = { onAdded(); onClose() })
             }
             if (selectedPlatform!!.name == "Mashov") {
                 MashovLoginMethodPicker(
@@ -1477,6 +1480,9 @@ fun EditProviderSheet(
                     )
 
                     Spacer(Modifier.height(12.dp))
+                    // Signs this account in again on Webtop's own page, inside Scholix.
+                    com.feldman.scholix.ui.components.WebtopPageSignInButton(enabled = !busy, accountId = provider.id,
+                        onSignedIn = { onChanged(); onClose() })
                 }
                 if (provider is MashovPlatform) {
                     MashovLoginMethodPicker(

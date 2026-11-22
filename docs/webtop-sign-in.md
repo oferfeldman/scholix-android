@@ -44,6 +44,8 @@ So the login is retained by the WebView's own storage and cookies, plus a stable
 
 `WebtopSignInActivity` hosts the same page the same way.
 
+**Sign in on Webtop** opens it from every place Webtop is signed in: a page's sign-in error, the refresh-failed snackbar, the first-run add-account form, and the add and edit provider sheets in Settings. No Webtop sign-in leaves Scholix for an outside browser.
+
 - Each account gets its own WebView profile (`browserProfile`) and device ID (`deviceId`), saved with the account. The profile keeps the page's "remember me" apart from the off-screen Ministry sign-ins, which clear the shared WebView storage.
 - A script that runs before the page's own code provides `MobileDevice`, and records the response of whichever `user/…` request signs the page in: a `status: true` answer whose `data` has a `userId`, and is not a pending verification code or forced password change.
 - Twice a second Scholix asks the page what it recorded. It also hands the page the device ID once the sign-in screen exists, and ticks "remember me" once.

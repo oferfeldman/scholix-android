@@ -51,16 +51,23 @@ internal fun WebtopReconnectButton(accountId: String? = null, onSignedIn: (() ->
     MotionButton(text = WEBTOP_SIGN_IN_LABEL, onClick = { scope.launch { openWebtopSignIn(context, accountId) } })
 }
 
-/** Adds a Webtop account by signing in on Webtop's own page; [onSignedIn] runs once it is saved. */
+/**
+ * The full-width button of a Webtop sign-in form: signs in on Webtop's own page inside Scholix.
+ * With [accountId] it signs that account in again; without one it adds a new account.
+ * [onSignedIn] runs once the session is saved.
+ */
 @Composable
-internal fun WebtopPageSignInButton(enabled: Boolean, onSignedIn: () -> Unit) {
+internal fun WebtopPageSignInButton(enabled: Boolean, accountId: String? = null, onSignedIn: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val signedIn = rememberUpdatedState(onSignedIn)
     val seen = remember { WebtopSignIns.completed }
     LaunchedEffect(WebtopSignIns.completed) {
         if (WebtopSignIns.completed != seen) signedIn.value()
     }
-    MotionButton(text = WEBTOP_SIGN_IN_LABEL, enabled = enabled, modifier = Modifier.fillMaxWidth(),
-        onClick = { context.startActivity(WebtopSignInActivity.intent(context, null)) })
+    MotionButton(text = WEBTOP_SIGN_IN_LABEL, enabled = enabled, modifier = Modifier.fillMaxWidth(), onClick = {
+        if (accountId == null) context.startActivity(WebtopSignInActivity.intent(context, null))
+        else scope.launch { openWebtopSignIn(context, accountId) }
+    })
     Spacer(Modifier.height(8.dp))
 }
