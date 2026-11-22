@@ -10,10 +10,12 @@ switches between providers and courses, with a folder for accounts with two or
 more courses. Saved courses, including Mashov subjects, are available in the
 picker while accounts refresh. Back from a course returns to its provider's main page.
 
-**Sign in on Webtop** opens the official login in Scholix's browser. The
-action is available while Webtop grades load and from Webtop's error states.
-Native sync still uses its own provider session. When refresh fails or takes
-more than 20 seconds, Grades shows any saved result for the selected term.
+**Sign in on Webtop** opens Webtop's own sign-in page inside Scholix. The
+action is available while Webtop grades load, from Webtop's error states and
+when adding a Webtop account. The session the page ends with is saved into the
+account and the page that offered it loads again; see
+[webtop-sign-in.md](webtop-sign-in.md). When refresh fails or takes more than
+20 seconds, Grades shows any saved result for the selected term.
 
 The Motion bar and rail switch to the selected course's sections. When switching
 providers, the navigation updates from the selected provider's capabilities while

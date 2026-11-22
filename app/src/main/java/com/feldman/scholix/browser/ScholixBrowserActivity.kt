@@ -92,6 +92,11 @@ class ScholixBrowserActivity : ComponentActivity() {
                                     WebViewCompat.setProfile(this, profile)
                                 }
                                 web = this
+                                // Without fixed layout parameters WebView sizes itself to its content and
+                                // gives the page a viewport 0 px high, which hides any "height: 100%" page.
+                                layoutParams = android.view.ViewGroup.LayoutParams(
+                                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                    android.view.ViewGroup.LayoutParams.MATCH_PARENT)
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
                                 settings.allowFileAccess = false

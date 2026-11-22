@@ -170,6 +170,28 @@ object PlatformStorage {
     }
 
     /**
+     * Keeps a sign-in that Webtop's own page completed inside Scholix: in the account [accountId],
+     * or as a new account when it is null. [data] is the page's sign-in response; it is null when
+     * the page was still signed in and only its cookies are new, which an existing account can use.
+     */
+    @Synchronized fun saveWebtopBrowserLogin(
+        context: Context, accountId: String?, data: JSONObject?, viaMoe: Boolean,
+        cookies: String, browserProfile: String, deviceId: String,
+    ): WebtopPlatform? {
+        val platforms = loadPlatforms(context)
+        val existing = accountId?.let { id -> platforms.firstOrNull { it.id == id } as? WebtopPlatform }
+        if (accountId != null && existing == null) return null
+        val account = existing ?: WebtopPlatform()
+        val adopted = if (data != null) account.adoptBrowserLogin(data, cookies, viaMoe)
+            else existing != null && account.adoptBrowserCookies(cookies)
+        if (!adopted) return null
+        account.browserProfile = browserProfile
+        account.deviceId = deviceId
+        if (existing != null) savePlatforms(context, platforms) else addPlatforms(context, listOf(account))
+        return account
+    }
+
+    /**
      * Loads and deserializes the full list of Platform objects using manual JSON parsing.
      */
     fun loadPlatforms(context: Context): MutableList<Platform> {

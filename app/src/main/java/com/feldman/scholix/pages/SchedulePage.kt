@@ -41,7 +41,6 @@ import com.feldman.scholix.api.platforms.WebtopPlatform
 import com.feldman.scholix.api.platforms.InbarPlatform
 import com.feldman.scholix.ui.HiddenInbarLogin
 import com.feldman.scholix.ui.HiddenWebtopMoeLogin
-import com.feldman.scholix.ui.components.WebtopReconnectButton
 import com.feldman.scholix.ui.components.ChipPicker
 import com.feldman.scholix.ui.components.PageProblem
 import com.feldman.scholix.ui.components.WEBTOP_REJECTED_MOE
@@ -769,7 +768,6 @@ fun SchedulePage(
                     errMessage != null -> {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             val inbar = platform as? InbarPlatform
-                            if (platform is WebtopPlatform) WebtopReconnectButton()
                             if (inbar != null && inbar.hasSavedLoginDetails()) {
                                 PageProblem(errMessage, platform.id, retryLabel =
                                     if (canAccessInbar) "Retry login" else "Load Inbar schedule", onRetry = {
@@ -780,7 +778,7 @@ fun SchedulePage(
                                     else scheduleReloadTrigger++
                                 })
                             } else {
-                                PageProblem(errMessage, platform?.id, onRetry = {
+                                PageProblem(errMessage, platform?.id, offerWebtopSignIn = platform is WebtopPlatform, onRetry = {
                                     allSchedulesUpdated.remove(page)
                                     allSchedulesOriginal.remove(page)
                                     errorMessages[page] = null

@@ -62,7 +62,7 @@ fun PageProblem(
         // Outside a Surface the default content color is black, unreadable on the dark theme.
         Text(message, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodyLarge)
-        if (offerWebtopSignIn) WebtopReconnectButton()
+        if (offerWebtopSignIn) WebtopReconnectButton(providerId, onSignedIn = onRetry)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (!offerWebtopSignIn && providerId != null && isSignInProblem(message)) {
                 MotionButton(text = "Sign in again", onClick = { state.onSignInAgain(providerId) },

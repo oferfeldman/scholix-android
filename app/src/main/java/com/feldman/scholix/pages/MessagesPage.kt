@@ -253,7 +253,7 @@ private fun MessageCard(
                         model = ImageRequest.Builder(LocalContext.current)
                             .data(avatarUrl)
                             .crossfade(true)
-                            .apply { if (!cookies.isNullOrBlank()) addHeader("Cookie", cookies) }
+                            .apply { addHeader("User-Agent", com.feldman.scholix.api.platforms.WebtopHttp.userAgent); if (!cookies.isNullOrBlank()) addHeader("Cookie", cookies) }
                             .build(),
                         contentDescription = sender,
                         contentScale = ContentScale.Crop,
@@ -710,7 +710,7 @@ fun MessageDetailPage(destination: AppDest.MessageDetail, onNavigate: MotionNavi
                                         model = ImageRequest.Builder(LocalContext.current)
                                             .data(avatarUrl)
                                             .crossfade(true)
-                                            .apply { if (!cookies.isNullOrBlank()) addHeader("Cookie", cookies) }
+                                            .apply { addHeader("User-Agent", com.feldman.scholix.api.platforms.WebtopHttp.userAgent); if (!cookies.isNullOrBlank()) addHeader("Cookie", cookies) }
                                             .build(),
                                         contentDescription = sender,
                                         contentScale = ContentScale.Crop,

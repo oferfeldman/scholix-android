@@ -76,7 +76,8 @@ class WebtopSessionTest {
         assertFalse(platform.refreshCookies())
         assertFalse(platform.isLoggedIn())
         assertTrue(platform.canRestoreSession)
-        assertEquals("Open Webtop to complete sign-in.", platform.loginError)
+        assertEquals("Webtop answered the sign-in with a web page instead of a result. Tap Sign in on Webtop to finish there.",
+            platform.loginError)
         assertEquals("webToken=expired", platform.cookies)
     }
 

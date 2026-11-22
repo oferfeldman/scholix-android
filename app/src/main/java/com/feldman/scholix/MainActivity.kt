@@ -373,6 +373,16 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // A sign-in finished on Webtop's own page changed the saved account: show it.
+                val webtopSignIns = com.feldman.scholix.ui.WebtopSignIns.completed
+                LaunchedEffect(webtopSignIns) {
+                    if (webtopSignIns > 0) {
+                        reportedFailures = emptySet()
+                        reloadPlatforms()
+                        reloadPreloads(snackbarHostState)
+                    }
+                }
+
                 mashovRelogin?.let { mashov ->
                     HiddenMashovSmsLogin(
                         account = mashov,

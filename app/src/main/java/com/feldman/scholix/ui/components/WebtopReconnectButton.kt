@@ -1,20 +1,66 @@
 package com.feldman.scholix.ui.components
 
 import android.content.Context
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import com.feldman.motion.MotionButton
-import com.feldman.scholix.browser.ScholixBrowserActivity
+import com.feldman.scholix.api.PlatformStorage
+import com.feldman.scholix.api.platforms.WebtopPlatform
+import com.feldman.scholix.ui.WebtopSignInActivity
+import com.feldman.scholix.ui.WebtopSignIns
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal const val WEBTOP_SIGN_IN_LABEL = "Sign in on Webtop"
 
-internal fun openWebtopSignIn(context: Context) {
-    context.startActivity(ScholixBrowserActivity.intent(context, "https://webtop.smartschool.co.il/account/login",
-        "Webtop", profileName = "webtop-sign-in"))
+/**
+ * Opens Webtop's own sign-in page inside Scholix for the Webtop account [accountId]; with no ID,
+ * for the Webtop account that is signed out, or the only one. The session it ends with is saved
+ * into that account. With no Webtop account at all, the sign-in adds one.
+ */
+internal suspend fun openWebtopSignIn(context: Context, accountId: String? = null) {
+    val account = withContext(Dispatchers.IO) {
+        val accounts = PlatformStorage.loadPlatforms(context).filterIsInstance<WebtopPlatform>()
+        accounts.firstOrNull { it.id == accountId }
+            ?: accounts.firstOrNull { !it.isLoggedIn() }
+            ?: accounts.firstOrNull()
+    }
+    context.startActivity(WebtopSignInActivity.intent(context, account))
 }
 
+/** [onSignedIn] runs when a sign-in on Webtop's page has been saved, typically to load the page again. */
 @Composable
-internal fun WebtopReconnectButton() {
+internal fun WebtopReconnectButton(accountId: String? = null, onSignedIn: (() -> Unit)? = null) {
     val context = LocalContext.current
-    MotionButton(text = WEBTOP_SIGN_IN_LABEL, onClick = { openWebtopSignIn(context) })
+    val scope = rememberCoroutineScope()
+    val signedIn = rememberUpdatedState(onSignedIn)
+    val seen = remember { WebtopSignIns.completed }
+    LaunchedEffect(WebtopSignIns.completed) {
+        if (WebtopSignIns.completed != seen) signedIn.value?.invoke()
+    }
+    MotionButton(text = WEBTOP_SIGN_IN_LABEL, onClick = { scope.launch { openWebtopSignIn(context, accountId) } })
+}
+
+/** Adds a Webtop account by signing in on Webtop's own page; [onSignedIn] runs once it is saved. */
+@Composable
+internal fun WebtopPageSignInButton(enabled: Boolean, onSignedIn: () -> Unit) {
+    val context = LocalContext.current
+    val signedIn = rememberUpdatedState(onSignedIn)
+    val seen = remember { WebtopSignIns.completed }
+    LaunchedEffect(WebtopSignIns.completed) {
+        if (WebtopSignIns.completed != seen) signedIn.value()
+    }
+    MotionButton(text = WEBTOP_SIGN_IN_LABEL, enabled = enabled, modifier = Modifier.fillMaxWidth(),
+        onClick = { context.startActivity(WebtopSignInActivity.intent(context, null)) })
+    Spacer(Modifier.height(8.dp))
 }

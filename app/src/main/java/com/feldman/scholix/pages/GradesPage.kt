@@ -673,9 +673,18 @@ fun GradesScreen(
 
     var sortBy by rememberSaveable { mutableStateOf("Date") }
 
-    LaunchedEffect(courses, selectedTab, semesterState, yearState, canAccessInbar, isActive) {
+    // A sign-in finished on Webtop's page replaced the saved session: load the grades again with it.
+    val webtopSignIns = com.feldman.scholix.ui.WebtopSignIns.completed
+    var handledWebtopSignIns by remember { mutableIntStateOf(webtopSignIns) }
+    LaunchedEffect(courses, selectedTab, semesterState, yearState, canAccessInbar, isActive, webtopSignIns) {
         if (!isActive) return@LaunchedEffect
         if (inbarRelogin != null) return@LaunchedEffect
+        if (webtopSignIns != handledWebtopSignIns) {
+            handledWebtopSignIns = webtopSignIns
+            reloginAttempted = false
+            errorMessage = null
+            loadedKey = null
+        }
         val selectedCourse = courses.getOrNull(selectedTab)
         val selectedKey = keyFor(selectedCourse, yearState, semesterState)
         if (selectedCourse != null && selectedKey != loadedKey) {
@@ -721,7 +730,7 @@ fun GradesScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(webtopSignIns) {
         refreshCoursesIfEmpty()
     }
 

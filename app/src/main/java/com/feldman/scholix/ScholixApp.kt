@@ -12,6 +12,11 @@ class ScholixApp : Application() {
         super.onCreate()
         CrashHandler.install(this)
         CoroutineScope(SupervisorJob()+Dispatchers.IO).launch {
+            // Webtop only answers browsers, so its requests carry this device's WebView agent.
+            runCatching {
+                com.feldman.scholix.api.platforms.WebtopHttp.userAgent =
+                    android.webkit.WebSettings.getDefaultUserAgent(this@ScholixApp)
+            }
             com.feldman.scholix.lemida.LemidaSyncWorker.schedule(this@ScholixApp)
             com.feldman.scholix.drive.DriveSyncWorker.schedule(this@ScholixApp)
         }

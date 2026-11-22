@@ -48,6 +48,9 @@
         <!-- Keeps a half-filled page, such as a Lemida upload form, across rotation. -->
         <activity android:name=".browser.ScholixBrowserActivity" android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
+        <!-- Webtop's own sign-in page; keeps a half-typed sign-in across rotation. -->
+        <activity android:name=".ui.WebtopSignInActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
         <activity android:name=".openu.OpenUDraftActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

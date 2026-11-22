@@ -30,12 +30,14 @@ import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 class WebtopPlatform(
-    private val _client: OkHttpClient = UnsafeOkHttpClient.getUnsafeOkHttpClient().newBuilder()
+    client: OkHttpClient = UnsafeOkHttpClient.getUnsafeOkHttpClient().newBuilder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .callTimeout(90, TimeUnit.SECONDS)
         .build()
 ) : Platform {
+    // Webtop's firewall blocks OkHttp's own User-Agent; see WebtopHttp.
+    private val _client: OkHttpClient = with(WebtopHttp) { client.withWebtopIdentity() }
     override var platformDisplayName: String = "WebtopPlatform"
 
     private val loginFields = LoginFields()
@@ -64,6 +66,15 @@ class WebtopPlatform(
     var loginError: String? = null
         private set
 
+    /**
+     * The WebView profile that holds this account's Webtop sign-in, when it signed in on Webtop's
+     * own page inside Scholix. Webtop keeps its "remember me" there, as its Android app does.
+     */
+    var browserProfile: String? = null
+
+    /** The device ID Scholix gave Webtop's page for this account, in place of the app's push token. */
+    var deviceId: String? = null
+
     private var _cookies: String? = null
     val cookies: String? get() = _cookies
     @Volatile
@@ -81,7 +92,8 @@ class WebtopPlatform(
     @Volatile
     private var cachedPupilCardSettings: MutableMap<Int, PupilCardSettings> = mutableMapOf()
     private var cachedPupilCardSettingsTime: Long = 0
-    internal val messageAttachments = WebtopAttachmentDownload(cookie = { _cookies.orEmpty() })
+    internal val messageAttachments = WebtopAttachmentDownload(cookie = { _cookies.orEmpty() },
+        client = with(WebtopHttp) { OkHttpClient().withWebtopIdentity() })
     val mailbox: WebtopMailbox = WebtopMailbox(
         cookie = { _cookies ?: "" },
         refreshSession = { refreshCookies() },
@@ -96,9 +108,49 @@ class WebtopPlatform(
     fun needsInteractiveRelogin(): Boolean =
         isMoe() && !loggedIn && (!username.isNullOrBlank() || password.isNullOrBlank())
 
+    /** Signed in on Webtop's own page with no credentials saved in Scholix: only that page renews it. */
+    fun signsInOnWebtopOnly(): Boolean = loginMethod == BROWSER_LOGIN
+
     override val canRestoreSession: Boolean
         get() = if (isMoe()) password.isNullOrBlank() && !username.isNullOrBlank()
         else !studentId.isNullOrBlank()
+
+    /**
+     * Takes over a sign-in that Webtop's own page completed inside Scholix: [data] is the `data` of
+     * the page's sign-in response and [cookieHeader] the page's cookies for the Webtop server.
+     * Saved credentials keep renewing the session the way they did before; an account with none is
+     * renewed by the page's own "remember me".
+     */
+    fun adoptBrowserLogin(data: JSONObject, cookieHeader: String, viaMoe: Boolean): Boolean {
+        if (!WEB_TOKEN.containsMatchIn(cookieHeader)) {
+            loginError = "Webtop signed in, but did not start a session. Try again."
+            return false
+        }
+        // Saved credentials are only reused for the route they belong to; otherwise a later renewal
+        // would send Ministry credentials to Webtop's password sign-in, or the reverse.
+        val method = when {
+            signsInOnWebtopOnly() -> BROWSER_LOGIN
+            viaMoe && isMoe() && !username.isNullOrBlank() -> "moe"
+            !viaMoe && !isMoe() && !username.isNullOrBlank() && !password.isNullOrBlank() -> "password"
+            else -> BROWSER_LOGIN
+        }
+        return adoptLoginData(data, cookieHeader, method)
+    }
+
+    /**
+     * Takes over only the cookies of a Webtop page that was still signed in to this account, so
+     * there was no sign-in response to read. The saved profile stays as it is.
+     */
+    fun adoptBrowserCookies(cookieHeader: String): Boolean {
+        if (studentId.isNullOrBlank() || !WEB_TOKEN.containsMatchIn(cookieHeader)) return false
+        _cookies = cookieHeader
+        cachedShotefKey = null
+        cachedPupilCardSettings.clear()
+        cachedShotefDays = null
+        loginError = null
+        loggedIn = true
+        return true
+    }
 
     fun adoptSession(key: String): Boolean {
         val payload = JSONObject()
@@ -198,7 +250,8 @@ class WebtopPlatform(
         if (u.isNullOrBlank() || p.isNullOrBlank()) {
             Log.w("WebtopPlatform", "Cannot refresh cookies: credentials missing")
             loggedIn = false
-            loginError = "Enter your Webtop username and password. Ministry credentials use the Education Ministry sign-in option."
+            loginError = if (signsInOnWebtopOnly()) WEBTOP_SESSION_ENDED
+                else "Enter your Webtop username and password. Ministry credentials use the Education Ministry sign-in option."
             return false
         }
 
@@ -220,36 +273,39 @@ class WebtopPlatform(
             _client.newCall(request).execute().use { response ->
                 val body = response.body.string()
                 if (body.trimStart().startsWith("<")) {
+                    // A page instead of a result. With 403 it is Webtop's firewall, and the request
+                    // never reached the sign-in at all.
                     loggedIn = false
-                    loginError = "Open Webtop to complete sign-in."
+                    loginError = (if (response.code == 403) "Webtop blocked this sign-in request."
+                        else "Webtop answered the sign-in with a web page instead of a result.") + " $SIGN_IN_ON_WEBTOP_HINT"
                     Log.w("WebtopPlatform", "Webtop sign-in returned HTML (HTTP ${response.code})")
                     return false
                 }
                 if (!response.isSuccessful || body.isEmpty()) {
-                    loginError = "Webtop sign-in is temporarily unavailable (HTTP ${response.code}). Try again later or sign in on the provider website."
+                    loginError = "Webtop sign-in is temporarily unavailable (HTTP ${response.code}). Try again later."
                     Log.e("WebtopPlatform", "Login failed: HTTP ${response.code}")
                     return false
                 }
                 val jsonResponse = JSONObject(body)
                 if (!jsonResponse.optBoolean("status")) {
-                    loginError = "Webtop did not accept the sign-in. Check your Webtop credentials; Ministry credentials use the Education Ministry option. If verification is required, sign in on the provider website."
+                    loginError = passwordLoginProblem(jsonResponse.optString("errorDescription"))
                     return false
                 }
                 val data = jsonResponse.optJSONObject("data")
                 if (jsonResponse.optString("message") == "get2FA" || data?.optBoolean("mustChangePassword") == true) {
-                    loginError = "Webtop requires additional verification or a password update. Complete sign-in on the provider website."
+                    loginError = "Webtop asks for a verification code or a new password. $SIGN_IN_ON_WEBTOP_HINT"
                     return false
                 }
                 if (data == null) {
-                    loginError = "Webtop returned an incomplete sign-in response. Complete sign-in on the provider website."
+                    loginError = "Webtop returned an incomplete sign-in response. $SIGN_IN_ON_WEBTOP_HINT"
                     return false
                 }
 
                 adoptPasswordLoginData(data, response.headers("Set-Cookie").joinToString("; "))
             }
         } catch (e: Exception) {
-            loginError = if (e is IOException) "Could not reach Webtop. Try again later or sign in on the provider website."
-                else "Webtop returned an unexpected sign-in response. Complete sign-in on the provider website."
+            loginError = if (e is IOException) "Could not reach Webtop. Check the connection and try again."
+                else "Webtop returned an unexpected sign-in response. $SIGN_IN_ON_WEBTOP_HINT"
             Log.e("WebtopPlatform", "Login exception", e)
             false
         }
@@ -1143,6 +1199,12 @@ class WebtopPlatform(
     override fun isLoggedIn(): Boolean = loggedIn
 
     override fun refreshCookies(): Boolean {
+        if (signsInOnWebtopOnly()) {
+            // Nothing saved here can sign in; Webtop's page renews this account from its own storage.
+            loggedIn = false
+            loginError = WEBTOP_SESSION_ENDED
+            return false
+        }
         if (isMoe()) {
             Log.d("WebtopPlatform", "Refreshing MOE Webtop cookies...")
             val u = username
@@ -1185,6 +1247,8 @@ class WebtopPlatform(
             .put("userType", userType ?: JSONObject.NULL)
             .put("schoolName", schoolName)
             .put("loginMethod", loginMethod)
+            .put("browserProfile", browserProfile)
+            .put("deviceId", deviceId)
     }
     @Throws(JSONException::class, IOException::class)
     override fun getAttendanceEvents(period: String): JSONObject {
@@ -1321,6 +1385,20 @@ class WebtopPlatform(
     override fun getLoginFields(): LoginFields = loginFields
 
     companion object : Platform.Companion {
+        /** [loginMethod] of an account that only ever signed in on Webtop's own page. */
+        const val BROWSER_LOGIN = "browser"
+        const val SIGN_IN_ON_WEBTOP_HINT = "Tap Sign in on Webtop to finish there."
+        const val WEBTOP_SESSION_ENDED = "The Webtop session ended. $SIGN_IN_ON_WEBTOP_HINT"
+        private val WEB_TOKEN = Regex("""(^|;\s*)webToken=[^;\s]+""")
+
+        /** Why Webtop's server refused a password sign-in, from the reason it names. */
+        internal fun passwordLoginProblem(errorDescription: String?): String = when (errorDescription) {
+            "CaptchaRequired" -> "Webtop wants to check you are not a robot. $SIGN_IN_ON_WEBTOP_HINT"
+            "UserNameBlocked", "IPAddressBlockedDueToFailures", "MoreThan5Retries" ->
+                "Webtop blocked sign-in after too many failed attempts. Wait a while, then tap Sign in on Webtop."
+            else -> "Webtop did not accept the username or password. Check them, or use the Education " +
+                "Ministry option for Ministry credentials."
+        }
 
         @JvmStatic
         @Throws(IOException::class, JSONException::class)
@@ -1340,6 +1418,8 @@ class WebtopPlatform(
             p.userType = if (obj.has("userType") && !obj.isNull("userType")) obj.optInt("userType") else null
             p.schoolName = obj.optString("schoolName", "").ifEmpty { null }
             p.loginMethod = obj.optString("loginMethod", "").ifEmpty { null }
+            p.browserProfile = obj.optString("browserProfile", "").ifEmpty { null }
+            p.deviceId = obj.optString("deviceId", "").ifEmpty { null }
 
 
             // Always guarantee one tab

@@ -264,6 +264,9 @@ fun LoginPage(
                             Spacer(Modifier.height(16.dp))
                         }
                         run {
+                            // Webtop's own page, for when it asks for more than a password.
+                            if (isWebtop) com.feldman.scholix.ui.components.WebtopPageSignInButton(
+                                enabled = !isLoading, onSignedIn = onLoginSuccess)
                             if (isPortal || useMoeLogin) MoeSmsLoginButton(enabled = !isLoading) {
                                 isLoading = true
                                 errorMessage = null
@@ -383,7 +386,8 @@ fun LoginPage(
 
                                                 onLoginSuccess()
                                             }
-                                            else errorMessage = "Invalid credentials"
+                                            else errorMessage = (created as? WebtopPlatform)?.loginError
+                                                ?: "Invalid credentials"
 
                                         } catch (e: Exception) {
                                             errorMessage = "Login failed: ${e.localizedMessage}"
