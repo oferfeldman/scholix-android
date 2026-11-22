@@ -49,7 +49,7 @@ data class CourseSection(
     @Composable
     override fun Content(onNavigate: MotionNavigator, onBack: () -> Unit, searchQuery: String,
                          onFabAction: ((() -> Unit) -> Unit) -> Unit) {
-        CourseContent(onNavigate, onBack, searchQuery)
+        com.feldman.scholix.PageWithProviderHeader(this) { CourseContent(onNavigate, onBack, searchQuery) }
     }
 
     @Composable

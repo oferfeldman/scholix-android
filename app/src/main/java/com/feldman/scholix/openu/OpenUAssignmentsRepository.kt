@@ -35,6 +35,8 @@ internal class OpenUAssignmentsRepository(context: Context, val provider: OpenAU
             (0 until a.length()).asSequence().map { OpenUAssignment.from(a.getJSONObject(it)) }
         } }.toList()
     }.orEmpty()
+    /** Whether this course's assignment list was ever read, even if it came back empty. */
+    fun hasAssignments(courseKey: String): Boolean = state().optJSONObject("coursesData")?.has(courseKey) == true
     fun checkedAt(item: OpenUAssignment): Long = state().optJSONObject("coursesData")?.optJSONObject(item.courseKey)?.optLong("checkedAt") ?: 0
     fun detailCheckedAt(item: OpenUAssignment): Long = state().optJSONObject("details")?.optJSONObject(item.key)?.optLong("checkedAt") ?: 0
     fun cachedDetail(item: OpenUAssignment): OpenUAssignmentDetail? = state().optJSONObject("details")?.optJSONObject(item.key)
@@ -59,10 +61,20 @@ internal class OpenUAssignmentsRepository(context: Context, val provider: OpenAU
     }
 
     suspend fun refresh(course: JSONObject): List<OpenUAssignment> = withContext(Dispatchers.IO) {
-        val moodleId = OpenUAssignmentParser.moodleId(provider.assignmentPage(OpenUAssignmentParser.courseUrl(course)))
-        val html = provider.assignmentPage("${OpenUAssignmentParser.BASE}/mod/ouilassign/index.php?id=$moodleId&quicklinks=1")
+        val courseKey = course.getString("courseKey")
+        fun index(moodleId: String) = "${OpenUAssignmentParser.BASE}/mod/ouilassign/index.php?id=$moodleId&quicklinks=1"
+        suspend fun findMoodleId() = OpenUAssignmentParser.moodleId(provider.assignmentPage(OpenUAssignmentParser.courseUrl(course)))
+        // A course's site ID never changes, so the course home page is only loaded to learn it once.
+        val savedId = state().optJSONObject("moodleIds")?.optString(courseKey).orEmpty()
+        var moodleId = savedId.ifBlank { findMoodleId() }
+        var html = provider.assignmentPage(index(moodleId))
+        if (savedId.isNotBlank() && runCatching { OpenUAssignmentParser.moodleId(html) }.getOrNull() != moodleId) {
+            moodleId = findMoodleId()
+            html = provider.assignmentPage(index(moodleId))
+        }
         val items = OpenUAssignmentParser.assignments(html, course, moodleId)
         save { state ->
+            state.put("moodleIds", (state.optJSONObject("moodleIds") ?: JSONObject()).put(courseKey, moodleId))
             val data = state.optJSONObject("coursesData") ?: JSONObject()
             data.put(course.getString("courseKey"), JSONObject().put("checkedAt", System.currentTimeMillis())
                 .put("items", JSONArray(items.map { it.json() })))

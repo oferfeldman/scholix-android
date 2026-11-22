@@ -155,6 +155,26 @@ import org.json.JSONObject
 val LocalProviderHeaderVisible = compositionLocalOf { false }
 val LocalMessagesProviderHeader = compositionLocalOf<(@Composable () -> Unit)?> { null }
 
+/**
+ * The course drop-down above the pages belongs to whichever page is on top of the stack. A page
+ * that sits under another one, such as an assignment's own page, has no drop-down there, so while
+ * it slides back into view it would be missing until the animation ended. Such a page draws the
+ * drop-down itself, in the same place, until it is on top again.
+ */
+@Composable
+fun PageWithProviderHeader(page: com.feldman.motion.MotionDest, content: @Composable () -> Unit) {
+    val active = LocalAppState.current.activePage
+    val header = LocalMessagesProviderHeader.current
+    if (header == null || active == null || active == page || active == AppDest.Home || LocalProviderHeaderVisible.current) {
+        content()
+        return
+    }
+    Column(Modifier.fillMaxSize()) {
+        header()
+        Box(Modifier.weight(1f)) { CompositionLocalProvider(LocalProviderHeaderVisible provides true, content = content) }
+    }
+}
+
 @Composable
 fun TopBarSpacing(): Dp {
     if (LocalProviderHeaderVisible.current) return 0.dp
@@ -594,7 +614,9 @@ fun MainScreen(
                         }
                     }
             }.distinctBy { it.courseDestination() }.let { courses ->
-                if (provider is OpenAUPlatform) courses.sortedWith(OpenAUPlatform.courseOrder) else courses
+                // OpenU's own order (current, upcoming, completed) until the user reorders them in Settings.
+                if (provider is OpenAUPlatform) PlatformStorage.inSavedCourseOrder(context, provider.id,
+                    courses.sortedWith(OpenAUPlatform.courseOrder)) else courses
             }
         }.plus(preloadedCourses.filter { course -> platforms.any { it.id == course.optString("platformId") && it !is OpenAUPlatform && it !is GoogleClassroomPlatform } })
             .filter { it.stableCourseKey().isNotBlank() }.distinctBy { it.courseDestination() } +

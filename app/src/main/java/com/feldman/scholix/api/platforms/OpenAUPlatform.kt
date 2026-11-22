@@ -13,6 +13,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.DefaultRequest
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.timeout
 import io.ktor.client.plugins.cookies.AcceptAllCookiesStorage
 import io.ktor.client.plugins.cookies.HttpCookies
 import io.ktor.client.request.forms.submitForm
@@ -209,7 +210,10 @@ class OpenAUPlatform() : Platform {
 
     override fun getCourses(): ArrayList<JSONObject> = runBlocking {
         sessionMutex.withLock {
-            if (courses.isEmpty() || refreshedPlatformIds.add(id)) {
+            // The first read in each app run refreshes the list, unless another read just did.
+            val firstRead = refreshedPlatformIds.add(id)
+            val justRefreshed = System.currentTimeMillis() - lastSuccessfulRefreshMillis in 0 until SNAPSHOT_DEBOUNCE_MILLIS
+            if (courses.isEmpty() || (firstRead && !justRefreshed)) {
                 refreshCoursesLocked(retryAuthentication = true)
             }
             ArrayList(courses.sortedWith(courseOrder))
@@ -274,7 +278,14 @@ class OpenAUPlatform() : Platform {
         require(com.feldman.scholix.openu.OpenUAssignmentParser.fileUrl(url) || com.feldman.scholix.openu.course.OpenUCourseParser.documentUrl(url))
         restorePersistedCookiesLocked()
         repeat(2) { attempt ->
-            val mime = client.prepareGet(url).execute { response ->
+            // A digital book is a large file OpenU stamps per student before sending it; the 30 s limit
+            // for pages cut such downloads off. A stalled connection still ends after a minute.
+            val mime = client.prepareGet(url) {
+                timeout {
+                    requestTimeoutMillis = FILE_DOWNLOAD_TIMEOUT_MILLIS
+                    socketTimeoutMillis = 60_000
+                }
+            }.execute { response ->
                 val type = response.headers[HttpHeaders.ContentType].orEmpty().substringBefore(';')
                 if (type.contains("html", true)) {
                     val text = response.bodyAsText()
@@ -920,6 +931,7 @@ class OpenAUPlatform() : Platform {
         private const val ERROR_SERVER_UNREACHABLE = "server_unreachable"
         private const val ERROR_LOGIN_FAILED = "login_failed"
         private const val SNAPSHOT_DEBOUNCE_MILLIS = 15_000L
+        private const val FILE_DOWNLOAD_TIMEOUT_MILLIS = 20 * 60_000L
         private val refreshedPlatformIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         private val MESSAGE_QUERY_DATE_FORMAT = DateTimeFormatter.ofPattern("dd/MM/yyyy", Locale.ROOT)
         private val MESSAGE_DATE_FORMAT = DateTimeFormatter.ofPattern("dd.MM.yyyy", Locale.ROOT)

@@ -62,3 +62,10 @@ focused CourseScopeTest checks and Kotlin compilation. Local visual QA was block
 device_open failed, then failed again after a device-list refresh because the
 codex_documents_qa emulator exited with code 1. No rendered or live provider
 verification is claimed for this correction.
+
+## Course order, drop-down and loading (22 November 2026)
+
+- `PlatformStorage.inSavedCourseOrder` applies the order saved in Settings. The picker catalog in `MainActivity` uses it after OpenU's default order, and Settings no longer regroups a saved order by course status.
+- The drop-down above the pages is drawn by `MainActivity` for the page on top of the stack. `PageWithProviderHeader` lets a page under another one draw the same drop-down itself, so it is present while the page slides back in.
+- OpenU Grades first shows the assignment rows saved by `OpenUAssignmentsRepository`, then replaces them with the fresh ones. The repository remembers each course's site ID, so a refresh loads one page instead of two. `GradesScreen` keeps its loaded grades while another page is open and reloads only when they are older than ten minutes.
+- `OpenAUPlatform.assignmentFile` allows a download up to twenty minutes. Pages keep the 30-second limit, which was cutting off digital books.

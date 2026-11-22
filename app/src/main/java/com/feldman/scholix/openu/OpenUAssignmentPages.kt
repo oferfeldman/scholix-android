@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -17,6 +18,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.graphics.shapes.RoundedPolygon
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
@@ -156,6 +159,7 @@ internal fun OpenUAssignmentsPage(provider: OpenAUPlatform, searchQuery: String,
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun OpenUAssignmentPage(providerId: String, assignmentKey: String, onNavigate: MotionNavigator, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -324,9 +328,9 @@ internal fun OpenUAssignmentPage(providerId: String, assignmentKey: String, onNa
                     Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Open ${file.name}") {
                         onNavigate(AppDest.OpenUAttachment(provider.id, file.name, file.url))
                     }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(rememberSymbolPainter(MotionSymbols.ic_description), null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        DetailIcon(fileSymbol(file.name), MaterialShapes.Square, MaterialTheme.colorScheme.primaryContainer,
+                            MaterialTheme.colorScheme.onPrimaryContainer)
+                        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
                             Text(file.name, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                         Icon(rememberSymbolPainter(MotionSymbols.ic_open_in_new), null,
@@ -349,12 +353,21 @@ internal fun OpenUAssignmentPage(providerId: String, assignmentKey: String, onNa
                 val fields = values.filter { it.second.isNotBlank() }.distinct()
                 if (fields.isNotEmpty()) {
                     Title(title)
+                    val submission = title == "Submission details"
                     section(items = fields.withIndex().toList(), key = { "$title:${it.index}" }) { field ->
                         val (label, value) = field.value
                         CompositionLocalProvider(LocalLayoutDirection provides if (isRtlText(label)) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(value, style = MaterialTheme.typography.bodyLarge)
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                if (submission) DetailIcon(fieldSymbol(label), MaterialShapes.Sunny,
+                                    MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
+                                else DetailIcon(fieldSymbol(label), MaterialShapes.Cookie9Sided,
+                                    MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+                                Spacer(Modifier.width(16.dp))
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(value, style = MaterialTheme.typography.bodyLarge)
+                                }
                             }
                         }
                     }
@@ -370,6 +383,43 @@ internal fun OpenUAssignmentPage(providerId: String, assignmentKey: String, onNa
     }
     }
     }
+}
+
+/** A Motion symbol on a Material shape, the way Motion's own section rows draw their icons. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun DetailIcon(symbol: String, shape: RoundedPolygon, container: Color, content: Color) {
+    Box(Modifier.size(48.dp).background(container, shape.toShape()), contentAlignment = Alignment.Center) {
+        Icon(rememberSymbolPainter(symbol), null, Modifier.size(24.dp), tint = content)
+    }
+}
+
+/** The symbol for a detail row, from its OpenU label (Hebrew on the site, English for exams). */
+internal fun fieldSymbol(label: String): String {
+    fun has(vararg words: String) = words.any { label.contains(it, ignoreCase = true) }
+    return when {
+        has("ציון", "grade", "ניקוד", "נקודות") -> MotionSymbols.ic_grade
+        has("משקל", "weight") -> MotionSymbols.ic_scale
+        has("תאריך", "מועד", "date", "due", "עד ") -> MotionSymbols.ic_event
+        has("שעה", "זמן", "time") -> MotionSymbols.ic_schedule
+        has("מצב", "סטטוס", "status") -> MotionSymbols.ic_info
+        has("בודק", "מנחה", "מרצה", "מגיש", "teacher", "tutor") -> MotionSymbols.ic_person
+        has("הערה", "הערות", "משוב", "comment", "feedback") -> MotionSymbols.ic_comment
+        has("ניסיון", "נסיון", "attempt") -> MotionSymbols.ic_history
+        has("קובץ", "קבצים", "file") -> MotionSymbols.ic_attach_file
+        else -> MotionSymbols.ic_notes
+    }
+}
+
+/** The symbol for an attachment, from its file name. */
+internal fun fileSymbol(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
+    "pdf" -> MotionSymbols.ic_picture_as_pdf
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "heic" -> MotionSymbols.ic_image
+    "zip", "rar", "7z", "tar", "gz" -> MotionSymbols.ic_folder_zip
+    "xls", "xlsx", "csv" -> MotionSymbols.ic_table
+    "ppt", "pptx" -> MotionSymbols.ic_slideshow
+    "py", "java", "c", "cpp", "h", "js", "ts", "kt", "sql", "ipynb", "m", "r" -> MotionSymbols.ic_code
+    else -> MotionSymbols.ic_description
 }
 
 @Composable

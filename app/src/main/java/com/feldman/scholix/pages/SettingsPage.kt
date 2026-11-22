@@ -882,11 +882,8 @@ fun EditProviderSheet(
         nextCourses: List<JSONObject>,
         nextNames: Map<String, String> = courseNamesState.value
     ) {
-        val indexed = nextCourses.withIndex().toList()
-        val normalized = indexed.sortedWith(
-            compareBy<IndexedValue<JSONObject>> { it.value.optInt("courseStatusRank", 1) }
-                .thenBy { it.index }
-        ).map { it.value }
+        // The order is saved exactly as the user left it, including across OpenU's status groups.
+        val normalized = nextCourses
         orderedCoursesState.value = normalized
         hiddenCourseKeysState.value = nextHidden.toSet()
         courseNamesState.value = nextNames

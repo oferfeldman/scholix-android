@@ -108,7 +108,7 @@ sealed class AppDest : MotionDest {
         @Composable
         override fun Content(onNavigate: MotionNavigator, onBack: () -> Unit, searchQuery: String,
                              onFabAction: ((() -> Unit) -> Unit) -> Unit) {
-            com.feldman.scholix.lemida.LemidaPage(searchQuery, onNavigate, filesOnly = true)
+            PageWithProviderHeader(Materials) { com.feldman.scholix.lemida.LemidaPage(searchQuery, onNavigate, filesOnly = true) }
         }
     }
 
@@ -123,8 +123,10 @@ sealed class AppDest : MotionDest {
         override fun Content(onNavigate: MotionNavigator, onBack: () -> Unit, searchQuery: String,
                              onFabAction: ((() -> Unit) -> Unit) -> Unit) {
             // Each notification opens the full list rather than retaining a prior detail/filter.
-            key(LocalAppState.current.homeworkOpenRequest) {
-                com.feldman.scholix.lemida.LemidaPage(searchQuery, onNavigate)
+            PageWithProviderHeader(Homework) {
+                key(LocalAppState.current.homeworkOpenRequest) {
+                    com.feldman.scholix.lemida.LemidaPage(searchQuery, onNavigate)
+                }
             }
         }
     }
@@ -270,6 +272,7 @@ sealed class AppDest : MotionDest {
             onFabAction: ((() -> Unit) -> Unit) -> Unit
         ) {
             val state = LocalAppState.current
+            PageWithProviderHeader(Grades) {
             key(state.selectedProviderId) {
             GradesScreen(
                 focusedProviderId = state.selectedProviderId.takeIf { it.isNotBlank() },
@@ -280,6 +283,7 @@ sealed class AppDest : MotionDest {
                 onOpenCourse = { state.onScopeSelected(it) },
                 onOpenAssignment = { onNavigate(it) }
             )
+            }
             }
         }
     }
@@ -335,7 +339,7 @@ sealed class AppDest : MotionDest {
             searchQuery: String,
             onFabAction: ((() -> Unit) -> Unit) -> Unit
         ) {
-            AttendancePage(modifier = Modifier.fillMaxSize(), onNavigate = onNavigate)
+            PageWithProviderHeader(Attendance) { AttendancePage(modifier = Modifier.fillMaxSize(), onNavigate = onNavigate) }
         }
     }
 

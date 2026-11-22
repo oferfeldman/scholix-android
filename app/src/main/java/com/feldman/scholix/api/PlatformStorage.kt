@@ -564,15 +564,23 @@ object PlatformStorage {
                 }
                 copy
             }
-        if (overrides.courseOrder.isEmpty()) return rawCourses
+        return inSavedOrder(rawCourses, overrides.courseOrder)
+    }
 
-        val orderIndex = overrides.courseOrder.withIndex().associate { it.value to it.index }
-        return rawCourses.sortedBy { course ->
-            val key = courseOverrideKey(course)
-            val legacyKey = legacyCourseOverrideKey(course)
-            orderIndex[key] ?: orderIndex[legacyKey] ?: Int.MAX_VALUE
+    private fun inSavedOrder(courses: List<JSONObject>, order: List<String>): List<JSONObject> {
+        if (order.isEmpty()) return courses
+        val orderIndex = order.withIndex().associate { it.value to it.index }
+        return courses.sortedBy { course ->
+            orderIndex[courseOverrideKey(course)] ?: orderIndex[legacyCourseOverrideKey(course)] ?: Int.MAX_VALUE
         }
     }
+
+    /**
+     * One provider's [courses] in the order the user gave them in Settings. Courses the user never
+     * placed keep their given order after the placed ones; with no saved order nothing moves.
+     */
+    fun inSavedCourseOrder(context: Context, providerId: String, courses: List<JSONObject>): List<JSONObject> =
+        inSavedOrder(courses, loadProviderCourseOverrides(context, providerId).courseOrder)
 
     fun getSavedCourses(context: Context, platforms: List<Platform>): List<JSONObject> {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

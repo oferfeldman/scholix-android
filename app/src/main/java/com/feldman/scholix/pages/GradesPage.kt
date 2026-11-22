@@ -444,6 +444,7 @@ fun GradesScreen(
     // LaunchedEffect to fire — that gap is what caused the raw-JSON debug text to flash before the
     // loading indicator appeared when switching from the courses spinner to a per-course fetch.
     var loadedKey by remember { mutableStateOf<String?>(null) }
+    var loadedAt by remember { mutableStateOf(0L) }
     // The students-portal SSO session lapses well before the app is next opened.
     // We hold the credentials, so re-run the off-screen sign-in and retry the
     // request instead of showing "please re-login" for a recoverable session.
@@ -488,11 +489,17 @@ fun GradesScreen(
     }
     LaunchedEffect(isActive) {
         if (!isActive) {
+            // An SMS sign-in left open has no result coming, so its spinner must not outlive it.
+            if (inbarRelogin != null) {
+                loadedKey = null
+                isLoading = false
+            }
             inbarRequestedByUser = false
             inbarRelogin = null
             reloginAttempted = false
+        } else if (loadedKey != null && !isLoading && System.currentTimeMillis() - loadedAt > GRADES_STALE_MS) {
+            // Coming back from a grade's own page keeps what is shown; only old grades load again.
             loadedKey = null
-            isLoading = false
         }
     }
     var portalRelogin by remember { mutableStateOf<StudentsPortalPlatform?>(null) }
@@ -561,6 +568,21 @@ fun GradesScreen(
                         gradesArray = course.optJSONArray("grades") ?: JSONArray()
                     } else if (platform is OpenAUPlatform) {
                         val assignments = OpenUAssignmentsRepository(context, platform)
+                        // OpenU's course site takes seconds to answer: show what was saved last
+                        // time straight away, then replace it with the fresh answer.
+                        if (assignments.hasAssignments(course.stableCourseKey())) {
+                            val saved = processGrades(openUGradeRows(
+                                assignments.cachedAssignments().filter { it.courseKey == course.stableCourseKey() },
+                                platform.gradesFromCourse(course)))
+                            if (saved.first.isNotEmpty() || saved.third != null) withContext(Dispatchers.Main) {
+                                if (currentId == requestId) {
+                                    onResult(saved.first, saved.second, null)
+                                    finalGrade = saved.third
+                                    isLoading = false
+                                    loadedKey = keyFor(course, year, semester)
+                                }
+                            }
+                        }
                         val liveSummary = platform.getGrades(course.stableCourseKey(), year, semester)
                         val summaryFailed = liveSummary.optJSONObject(0)?.has("error") == true
                         val currentCourse = if (summaryFailed) course else platform.getCourses()
@@ -654,6 +676,7 @@ fun GradesScreen(
                 finalGrade = finalGradeObj
                 isLoading = false
                 loadedKey = keyFor(course, year, semester)
+                loadedAt = System.currentTimeMillis()
             }
         }
         if (isWebtopScope) scope.launch {
@@ -1290,11 +1313,8 @@ fun GradesScreen(
                                         if (d % 1.0 == 0.0) d.toLong().toString() else gradeStr
                                     } ?: gradeStr
 
-                                    if (assignment != null && (gradeStr.isBlank() || gradeStr == "-")) Text(
-                                        "Not graded", style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.widthIn(max = 100.dp), maxLines = 2
-                                    ) else Text(
+                                    // An assignment without a grade yet shows no grade at all.
+                                    if (assignment == null || !(gradeStr.isBlank() || gradeStr == "-")) Text(
                                         text = displayGrade,
                                         style = MaterialTheme.typography.bodyLarge.copy(
                                             fontFamily = MotionFonts.feldman(weight = 700, width = 50f),
@@ -1355,3 +1375,6 @@ fun processGrades(gradesArray: JSONArray): Triple<List<JSONObject>, Float, JSONO
     val avg = if (count > 0) sum / count else 0f
     return Triple(list.reversed(), avg, finalGrade)
 }
+
+/** Grades older than this load again when the page is shown again. */
+private const val GRADES_STALE_MS = 10 * 60_000L
