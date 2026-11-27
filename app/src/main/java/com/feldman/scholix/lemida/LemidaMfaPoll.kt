@@ -40,7 +40,7 @@ internal class LemidaMfaPoll(
                     // A code was requested minutes ago (an earlier attempt). Never send another one
                     // automatically, but say so: a silent refusal looked like a stuck sign-in.
                     if (!requestSms()) {
-                        status("A verification text was already sent a few minutes ago. Tap \"Text\" to send another; Scholix fills in the code.")
+                        status("A verification text was just sent. Tap \"Text\" to send another; Scholix fills in the code.")
                         finish(); return@selected
                     }
                     if (!mfa.prepareSms(now())) { finish(); return@selected }

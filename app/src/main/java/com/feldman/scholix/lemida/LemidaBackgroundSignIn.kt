@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
+import android.os.Build
 import android.os.SystemClock
 import android.provider.Telephony
 import android.webkit.WebView
@@ -28,10 +29,13 @@ internal class LemidaBackgroundSignIn(
     private val mfa = LemidaMfaState()
     private var closed = false
     private fun active() = !closed && alive()
+    // Without a readable text (no SMS permission, or Android 17 withholding codes), never send
+    // one automatically: the user would get a code nothing can fill in.
+    private val receivesSms = receivesSms(context)
     private val mfaPoll = LemidaMfaPoll(mfa, { SystemClock.elapsedRealtime() }, { active() && ready() }, { view.url },
         { active() }, { script, callback -> view.evaluateJavascript(script, callback) },
         { callback -> handler.postDelayed({ callback() }, 5_000) }, {},
-        requestSms = { reserveSms().also { if (!it) manual() } })
+        requestSms = { (receivesSms && reserveSms()).also { if (!it) manual() } })
     private val credentialPoll = LemidaCredentialPoll(
         { credentials?.let { it.email to it.password } }, { active() && ready() }, { view.url },
         { script, callback -> view.evaluateJavascript(script, callback) },
@@ -53,8 +57,7 @@ internal class LemidaBackgroundSignIn(
         }
     }
     init {
-        check(available(context))
-        ContextCompat.registerReceiver(context, receiver, IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION),
+        if (receivesSms) ContextCompat.registerReceiver(context, receiver, IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION),
             Manifest.permission.BROADCAST_SMS, null, ContextCompat.RECEIVER_EXPORTED)
         handler.postDelayed(poll, 750)
     }
@@ -64,10 +67,18 @@ internal class LemidaBackgroundSignIn(
         if (closed) return
         closed = true
         handler.removeCallbacksAndMessages(null)
-        context.unregisterReceiver(receiver)
+        if (receivesSms) context.unregisterReceiver(receiver)
         mfa.discardCode()
     }
     companion object {
-        fun available(context: Context) = ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
+        /**
+         * Whether a Microsoft text can reach Scholix's own SMS receiver. Android 17 holds texts
+         * containing a one-time code back from apps targeting it for three hours, so there only
+         * the SMS User Consent sheet (visible sign-in) or a Seamless-forwarded text can fill it.
+         */
+        fun receivesSms(context: Context) =
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED &&
+                !otpWithheld(Build.VERSION.SDK_INT, context.applicationInfo.targetSdkVersion)
+        internal fun otpWithheld(sdk: Int, targetSdk: Int) = sdk >= 37 && targetSdk >= 37
     }
 }

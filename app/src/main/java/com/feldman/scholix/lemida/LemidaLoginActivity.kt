@@ -28,6 +28,9 @@ import android.app.AlertDialog
 import android.text.InputType
 import android.view.View
 import androidx.core.content.ContextCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import org.json.JSONObject
 import org.json.JSONTokener
 import kotlinx.coroutines.*
 import com.google.android.gms.auth.api.phone.SmsRetriever
@@ -49,6 +52,8 @@ class LemidaLoginActivity : ComponentActivity() {
     private var credentialsLoading = true
     private var detailsRequested = false
     private var detailsDialog: AlertDialog? = null
+    /** A password the user typed on Microsoft's page this time, kept in memory only. */
+    private var typedSignIn: LemidaCredentials? = null
     private val credentialPolling = LemidaCredentialPoll(
         credentials = { credentials?.let { it.email to it.password } },
         alive = { !isFinishing && !isDestroyed && !syncing && !credentialsLoading && detailsDialog == null && retry.visibility != View.VISIBLE },
@@ -73,7 +78,7 @@ class LemidaLoginActivity : ComponentActivity() {
         evaluate = { script, callback -> browser.evaluateJavascript(script) { callback(it) } },
         scheduleTimeout = { callback -> handler.postDelayed({ callback() }, 5_000) },
         status = { status.text = it },
-        requestSms = { LemidaSignInStore(this).reserveSms() },
+        requestSms = { LemidaSignInStore(this).reserveSms(interactive = true) },
     )
     private lateinit var status: TextView
     private lateinit var retry: Button
@@ -95,7 +100,8 @@ class LemidaLoginActivity : ComponentActivity() {
         status.text = message
         retry.visibility = android.view.View.VISIBLE
     }
-    private fun directSmsGranted() = ContextCompat.checkSelfPermission(this, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
+    // On Android 17 a granted RECEIVE_SMS no longer delivers code texts, so consent is used instead.
+    private fun directSmsGranted() = LemidaBackgroundSignIn.receivesSms(this)
     private fun startSmsConsent() {
         val request = smsConsent.start(SystemClock.elapsedRealtime())
         runCatching {
@@ -116,15 +122,18 @@ class LemidaLoginActivity : ComponentActivity() {
         return true
     }
     private val consentLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (currentChallenge() && result.resultCode == RESULT_OK) {
+        val accepted = currentChallenge() && result.resultCode == RESULT_OK &&
             mfa.acceptCode(result.data?.getStringExtra(SmsRetriever.EXTRA_SMS_MESSAGE).orEmpty(), "", SystemClock.elapsedRealtime())
-        }
+        consentLaunched = false
+        // A shared text that was not the Microsoft code (or a dismissed sheet) keeps listening
+        // for the real one while the challenge lasts; Google's listener ends after one message.
+        if (!accepted && currentChallenge() && !mfa.hasPending && !isFinishing && !isDestroyed) startSmsConsent()
         if (!mfa.hasPending && !mfa.submitted && !syncing && !isFinishing)
             status.text = "Enter the Microsoft verification code in the browser to continue."
     }
     private val consentReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action != SmsRetriever.SMS_RETRIEVED_ACTION || !currentChallenge() || consentLaunched || mfa.hasPending) return
+            if (intent.action != SmsRetriever.SMS_RETRIEVED_ACTION || !currentChallenge() || consentLaunched || mfa.hasPending || mfa.submitted) return
             val result = intent.extras?.get(SmsRetriever.EXTRA_STATUS) as? Status ?: return
             if (result.statusCode == CommonStatusCodes.SUCCESS) {
                 val consent = intent.extras?.getParcelable<Intent>(SmsRetriever.EXTRA_CONSENT_INTENT) ?: return
@@ -152,6 +161,45 @@ class LemidaLoginActivity : ComponentActivity() {
             if (retry.visibility == android.view.View.VISIBLE || syncing) return
             credentialPolling.poll()
         }
+    }
+
+    private fun watchTypedPassword() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
+            !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        val origins = setOf(MICROSOFT)
+        runCatching {
+            WebViewCompat.addWebMessageListener(browser, "ScholixSignIn", origins) { _, message, origin, isMainFrame, _ ->
+                if (!isMainFrame || origin.toString().trimEnd('/') != MICROSOFT) return@addWebMessageListener
+                val json = runCatching { JSONObject(message.data.orEmpty()) }.getOrNull() ?: return@addWebMessageListener
+                typedSignIn = runCatching { LemidaCredentials(json.optString("email").trim(), json.optString("password")) }.getOrNull()
+            }
+            WebViewCompat.addDocumentStartJavaScript(browser, LemidaCredentialScript.captureTyped(), origins)
+        }
+    }
+
+    /** After a successful sign-in with a newly typed password, ask once before keeping it. */
+    private fun offerToRemember(then: () -> Unit) {
+        val typed = typedSignIn ?: return then()
+        typedSignIn = null
+        val saved = credentials
+        if (saved != null && saved.email.equals(typed.email, true) && saved.password == typed.password) return then()
+        val dialog = AlertDialog.Builder(this).setTitle("Remember your password?")
+            .setMessage("When Microsoft asks for the password of ${typed.email} again, Scholix can enter it for you. It stays encrypted on this device and is never backed up.")
+            .setCancelable(false)
+            .setNegativeButton("Not now") { _, _ -> then() }
+            .setPositiveButton("Remember") { _, _ ->
+                loginScope.launch {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            LemidaCredentialStore(this@LemidaLoginActivity).save(typed)
+                            LemidaSignInStore(this@LemidaLoginActivity).remember(typed.email)
+                        }
+                    }
+                    then()
+                }
+            }.create()
+        dialog.show()
+        dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     private fun editSignInDetails() {
@@ -260,6 +308,7 @@ class LemidaLoginActivity : ComponentActivity() {
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(browser, true)
         LemidaRepository(this).setUserAgent(browser.settings.userAgentString)
+        watchTypedPassword()
         browser.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                 signInProbe.invalidate()
@@ -314,7 +363,8 @@ class LemidaLoginActivity : ComponentActivity() {
                                 repo.setEnabled(true)
                                 LemidaSyncWorker.schedule(this@LemidaLoginActivity)
                                 setResult(RESULT_OK)
-                                finish()
+                                status.text = "Signed in."
+                                offerToRemember { finish() }
                             } catch (e: CancellationException) { throw e
                             } catch (e: Exception) {
                                 status.text = "Sign-in was detected, but assignments could not load: ${e.message}. Complete any browser check, then retry."
@@ -347,7 +397,8 @@ class LemidaLoginActivity : ComponentActivity() {
                 IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION), Manifest.permission.BROADCAST_SMS,
                 null, ContextCompat.RECEIVER_EXPORTED)
             receiverRegistered = true
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECEIVE_SMS) != PackageManager.PERMISSION_GRANTED)
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECEIVE_SMS) != PackageManager.PERMISSION_GRANTED &&
+                !LemidaBackgroundSignIn.otpWithheld(android.os.Build.VERSION.SDK_INT, applicationInfo.targetSdkVersion))
                 requestPermissions(arrayOf(Manifest.permission.RECEIVE_SMS), 73122)
         } else {
             status.text = "SMS will be selected automatically. Android may ask to share the verification message; you can also enter the code here."
@@ -365,6 +416,7 @@ class LemidaLoginActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        typedSignIn = null
         forwardedSms.stop()
         detailsDialog?.dismiss()
         credentials = null
@@ -377,4 +429,5 @@ class LemidaLoginActivity : ComponentActivity() {
         browser.destroy()
         super.onDestroy()
     }
+    private companion object { const val MICROSOFT = "https://login.microsoftonline.com" }
 }

@@ -194,7 +194,8 @@ private fun ClassroomMoeLoginBrowser(
 
     DisposableEffect(Unit) {
         val startUrl = "https://my.edu.gov.il/auth/eduidp?next=https%3A%2F%2Fmy.edu.gov.il%2F"
-        if (smsLogin) CookieManager.getInstance().removeAllCookies { if (!done.get()) web.loadUrl(startUrl) }
+        // Reset only the education sites: Microsoft and Lemida share this cookie jar.
+        if (smsLogin) MoeWebSession.reset(context) { if (!done.get()) web.loadUrl(startUrl) }
         else web.loadUrl(startUrl)
         onDispose { }
     }

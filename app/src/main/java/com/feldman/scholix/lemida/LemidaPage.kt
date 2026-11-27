@@ -207,7 +207,7 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
     fun reconnect() {
         signInScope.launch {
             val automatic = withContext(Dispatchers.IO) { LemidaSignInStore(context).canRecover() } &&
-                LemidaBackgroundSignIn.available(context) && !repo.status().startsWith("Open Sign in to Lemida")
+                !repo.status().startsWith("Open Sign in to Lemida")
             if (automatic) LemidaSyncWorker.refresh(context, manual = true)
             else login.launch(Intent(context, LemidaLoginActivity::class.java))
         }
@@ -234,7 +234,7 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
     }
     LaunchedEffect(lifecycle) {
         lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            val canRecover = withContext(Dispatchers.IO) { LemidaSignInStore(context).canRecover() } && LemidaBackgroundSignIn.available(context)
+            val canRecover = withContext(Dispatchers.IO) { LemidaSignInStore(context).canRecover() }
             if (repo.enabled() && (!repo.needsLogin() || canRecover) && !repo.syncing.value) LemidaSyncWorker.refresh(context)
         }
     }
@@ -469,7 +469,7 @@ internal fun LemidaAssignmentPage(itemId: String, onBack: () -> Unit) {
         LemidaHomeworkDetail(item, repo, snapshot.account, onBack = onBack, interceptBack = false, onReconnect = {
             scope.launch {
                 val automatic = withContext(Dispatchers.IO) { LemidaSignInStore(context).canRecover() } &&
-                    LemidaBackgroundSignIn.available(context) && !repo.status().startsWith("Open Sign in to Lemida")
+                    !repo.status().startsWith("Open Sign in to Lemida")
                 if (automatic) LemidaSyncWorker.refresh(context, manual = true)
                 else login.launch(Intent(context, LemidaLoginActivity::class.java))
             }

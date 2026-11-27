@@ -34,6 +34,12 @@ internal class LemidaCredentialPoll(
             if (!current()) return@selected
             val action = runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull()
             when (action) {
+                "kmsi" -> {
+                    // Needs no saved details: answering Yes only keeps the session already signed in.
+                    if (!attempted.add(action)) { probe.complete(request); return@selected }
+                    status("Keeping you signed in to Microsoft…")
+                    evaluate(LemidaCredentialScript.submit(action, account.orEmpty(), "")) { if (current()) probe.complete(request) }
+                }
                 "account", "email", "password" -> {
                     if (action != "account" && details == null) { probe.complete(request); missing(); return@selected }
                     if (account == null) { probe.complete(request); missing(); return@selected }

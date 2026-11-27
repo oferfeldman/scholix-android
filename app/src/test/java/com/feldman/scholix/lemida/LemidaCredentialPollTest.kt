@@ -19,6 +19,15 @@ class LemidaCredentialPollTest {
             { missing++ }, { statuses += it }, { mfa++ }, preferredAccount = { preferred ?: details?.first })
         fun answer(index: Int, value: String) = calls[index].second(JSONObject.quote(value))
     }
+    @Test fun staySignedInIsAnsweredOnceWithoutSavedDetails() {
+        val f = Fixture(); f.details = null
+        f.poll.poll(); f.answer(0, "kmsi")
+        assertEquals(2, f.calls.size)
+        assertTrue(f.calls[1].first.contains("'kmsi'"))
+        assertEquals(0, f.missing)
+        f.poll.invalidate(); f.poll.poll(); f.answer(2, "kmsi")
+        assertEquals(3, f.calls.size)
+    }
     @Test fun oneEmailAndPasswordAttemptEvenWhenClickAcknowledgementIsLost() {
         val f = Fixture()
         f.poll.poll(); f.answer(0, "email")

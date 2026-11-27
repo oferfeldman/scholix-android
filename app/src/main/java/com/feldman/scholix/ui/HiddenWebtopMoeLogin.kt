@@ -106,8 +106,8 @@ private fun HiddenWebtopMoeLoginBrowser(
     val web = remember {
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
-        // A stale session short-circuits the SSO into a half-signed-in state.
-        WebStorage.getInstance().deleteAllData()
+        // A stale session short-circuits the SSO into a half-signed-in state. Only the
+        // education sites are reset: Microsoft and Lemida share this cookie jar.
 
         WebView(android.content.MutableContextWrapper(context)).apply {
             cm.setAcceptThirdPartyCookies(this, true)
@@ -119,6 +119,7 @@ private fun HiddenWebtopMoeLoginBrowser(
 
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                    MoeWebSession.remember(context, url)
                     keyFrom(url.orEmpty())?.let { finish(it, null) }
                 }
 
@@ -147,8 +148,7 @@ private fun HiddenWebtopMoeLoginBrowser(
                     Log.d(TAG, "page: ${runCatching { url?.toUri()?.host }.getOrNull()}")
                 }
             }
-            cm.removeAllCookies {
-                cm.flush()
+            MoeWebSession.reset(context) {
                 if (!done.get()) loadUrl(WEBTOP_LOGIN)
             }
         }

@@ -14,8 +14,27 @@ internal object LemidaCredentialScript {
           return /^[^\s@]+@[^\s@]+\.[^\s@]+${'$'}/.test(email) ? email : null;
         })()
     """.trimIndent()
+    /**
+     * Runs at document start on Microsoft's sign-in page only. When the user submits a password
+     * they typed, it is handed to the app once so Scholix can offer to remember it; nothing is
+     * sent anywhere else, and the app keeps it in memory until the user decides.
+     */
+    fun captureTyped() = """
+        (() => {
+          if (window.top !== window || location.origin !== 'https://login.microsoftonline.com' || !window.ScholixSignIn) return;
+          const send = () => {
+            const field = document.querySelector('#i0118');
+            const display = document.querySelector('#displayName');
+            if (!field || !field.value || !display) return;
+            ScholixSignIn.postMessage(JSON.stringify({email: display.textContent.trim(), password: field.value}));
+          };
+          document.addEventListener('click', e => { if (e.target instanceof Element && e.target.closest('#idSIButton9')) send(); }, true);
+          document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target instanceof Element && e.target.id === 'i0118') send(); }, true);
+          document.addEventListener('submit', send, true);
+        })()
+    """.trimIndent()
     fun submit(action: String, email: String, password: String): String {
-        require(action in setOf("account", "email", "password"))
+        require(action in setOf("account", "email", "password", "kmsi"))
         return script(action, email, if (action == "password") password else null)
     }
 
@@ -48,6 +67,15 @@ internal object LemidaCredentialScript {
               const emailField = document.querySelector('#i0116, input[name="loginfmt"]');
               const passwordField = document.querySelector('#i0118');
               const next = document.querySelector('#idSIButton9');
+              // "Stay signed in?": Yes keeps Microsoft's session for the next automatic sign-in.
+              const kmsi = document.querySelector('#KmsiCheckboxField');
+              const typing = [...document.querySelectorAll('input[type="text"], input[type="email"], input[type="password"], input[type="tel"], input:not([type])')].some(visible);
+              if (kmsi && !typing && visible(document.querySelector('#idBtn_Back'))) {
+                if (!enabled(next)) return result('waiting');
+                if (action === 'probe') return 'kmsi';
+                if (action !== 'kmsi') return false;
+                next.click(); return true;
+              }
               let kind, input, value;
               if (visible(passwordField)) {
                 const account = visible(display) ? display.textContent : '';

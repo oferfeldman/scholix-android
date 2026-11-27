@@ -106,8 +106,8 @@ private fun HiddenMoeLoginBrowser(
         // Start from a clean slate. A stale education.gov.il cookie makes
         // EduLogin bounce straight back to the portal ANONYMOUSLY, which used to
         // look like instant success (the portal sets a Dynatrace cookie even for
-        // anonymous visitors) and produced no csrt and TZehut=-1.
-        WebStorage.getInstance().deleteAllData()
+        // anonymous visitors) and produced no csrt and TZehut=-1. Only the education
+        // sites are reset: Microsoft and Lemida share this cookie jar.
 
         WebView(android.content.MutableContextWrapper(context)).apply {
             cm.setAcceptThirdPartyCookies(this, true)
@@ -118,6 +118,10 @@ private fun HiddenMoeLoginBrowser(
             applyMoeContentScale()
 
             webViewClient = object : WebViewClient() {
+                override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                    MoeWebSession.remember(context, url)
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     view?.injectMoeViewport()
@@ -126,8 +130,7 @@ private fun HiddenMoeLoginBrowser(
                     Log.d(TAG, "page: $host (submitted=${filled.get()})")
                 }
             }
-            cm.removeAllCookies {
-                cm.flush()
+            MoeWebSession.reset(context) {
                 if (!done.get()) loadUrl(StudentsPortalPlatform.EDULOGIN_URL)
             }
         }

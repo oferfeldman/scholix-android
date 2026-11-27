@@ -71,7 +71,7 @@ internal class LemidaBrowser(context: Context, agent: String?, supplied: WebView
         val reconnectPaths = mutableSetOf<String>()
         var requestClient: WebViewClient? = null
         var background: LemidaBackgroundSignIn? = null
-        val remembered = if (owned && allowReconnect && LemidaBackgroundSignIn.available(appContext)) withContext(Dispatchers.IO) {
+        val remembered = if (owned && allowReconnect) withContext(Dispatchers.IO) {
             val store = LemidaSignInStore(appContext)
             if (store.enabled()) store.email() else null
         } else null
