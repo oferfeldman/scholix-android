@@ -25,8 +25,10 @@ internal object LemidaCredentialScript {
           const send = () => {
             const field = document.querySelector('#i0118');
             const display = document.querySelector('#displayName');
-            if (!field || !field.value || !display) return;
-            ScholixSignIn.postMessage(JSON.stringify({email: display.textContent.trim(), password: field.value}));
+            const username = document.querySelector('#i0116, input[name="loginfmt"]');
+            const email = (display && display.textContent.trim()) || (username && username.value.trim()) || '';
+            if (!field || !field.value || !email) return;
+            ScholixSignIn.postMessage(JSON.stringify({email, password: field.value}));
           };
           document.addEventListener('click', e => { if (e.target instanceof Element && e.target.closest('#idSIButton9')) send(); }, true);
           document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target instanceof Element && e.target.id === 'i0118') send(); }, true);
@@ -77,13 +79,16 @@ internal object LemidaCredentialScript {
                 next.click(); return true;
               }
               let kind, input, value;
-              if (visible(passwordField)) {
-                const account = visible(display) ? display.textContent : '';
-                if (email && normalize(account) !== normalize(email)) return result('mismatch');
-                kind = 'password'; input = passwordField; value = password;
-              } else if (visible(emailField)) {
+              // Bar-Ilan's username page also renders the password box (for password managers), so
+              // the username step comes first whenever its field shows. A password page without an
+              // account name shown is not a mismatch; only a different shown account is.
+              if (visible(emailField)) {
                 kind = 'email'; input = emailField; value = email;
                 if (email && input.value && normalize(input.value) !== normalize(email)) return result('mismatch');
+              } else if (visible(passwordField)) {
+                const account = visible(display) ? display.textContent : '';
+                if (email && normalize(account) && normalize(account) !== normalize(email)) return result('mismatch');
+                kind = 'password'; input = passwordField; value = password;
               } else return result('other');
               if (!enabled(input) || input.readOnly || !enabled(next)) return result('waiting');
               if (action === 'probe') return kind;
