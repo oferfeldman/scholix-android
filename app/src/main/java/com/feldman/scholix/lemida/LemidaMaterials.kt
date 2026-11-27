@@ -5,9 +5,10 @@ import org.json.JSONObject
 import org.jsoup.Jsoup
 
 /**
- * Something a Lemida course posts for reading rather than handing in: lecture slides, recitation
- * sheets (תרגולים), whiteboard scans, links and folders. Kept with the course section it sits in,
- * since lecturers organise a course by those sections ("הרצאות", "תרגולים", "לוח").
+ * One thing a Lemida course shows: lecture slides, recitation sheets (תרגולים), whiteboard scans,
+ * links, folders, forums, assignments, quizzes and the text the lecturer writes between them.
+ * Kept with the course section it sits in, since lecturers organise a course by those sections
+ * ("הרצאות", "תרגולים", "לוח").
  */
 data class LemidaMaterial(
     val id: String,
@@ -23,13 +24,18 @@ data class LemidaMaterial(
     fun json(): JSONObject = JSONObject().put("id", id).put("courseId", courseId).put("course", course)
         .put("section", section).put("sectionIndex", sectionIndex).put("title", title).put("type", type).put("url", url)
 
-    fun matchesSearch(vararg queries: String): Boolean = queries.filter { it.isNotBlank() }.all { query ->
-        listOf(title, section, course).any { it.contains(query.trim(), ignoreCase = true) }
-    }
+    fun matchesSearch(vararg queries: String): Boolean =
+        LemidaSearch.matches(queries.toList(), title, section, course, LemidaContent.category(type), moduleName(type))
+
+    /** Lemida's own text between activities; it has no page of its own, so it opens in its course. */
+    val isText get() = type == "label"
 
     companion object {
-        /** Module types that are posted material. */
+        /** Module types that are files to read, as counted beside a course's name. */
         val types = setOf("resource", "folder", "url", "page", "book")
+
+        /** Shown in the course but never content in themselves (Moodle 4.5 subsections, question banks). */
+        private val structural = setOf("subsection", "qbank")
 
         fun fromJson(json: JSONObject) = LemidaMaterial(json.getString("id"), json.getInt("courseId"),
             json.getString("course"), json.optString("section"), json.optInt("sectionIndex"),
@@ -43,8 +49,8 @@ data class LemidaMaterial(
         }.getOrDefault(emptyList())
 
         /**
-         * Reads the material in one course's `core_courseformat_get_state` answer, in the order
-         * Lemida shows it: by section, then by each section's own list.
+         * Reads everything visible in one course's `core_courseformat_get_state` answer, in the
+         * order Lemida shows it: by section, then by each section's own list.
          */
         fun fromState(raw: String, courseId: Int, courseName: String): List<LemidaMaterial> {
             val state = JSONObject(raw)
@@ -64,14 +70,67 @@ data class LemidaMaterial(
                 val module = modules.getJSONObject(index)
                 if (!module.optBoolean("uservisible", true)) return@mapNotNull null
                 val url = module.optString("url")
-                val (type, id) = LemidaParser.activity(url) ?: return@mapNotNull null
-                if (type !in types) return@mapNotNull null
+                val cm = module.optString("id")
+                val (type, id) = LemidaParser.activity(url, anyType = true) ?: run {
+                    // Text and media placed between activities has no page of its own.
+                    val name = module.optString("modname")
+                    if (name == "label" && Regex("[0-9]+").matches(cm)) "label" to cm else return@mapNotNull null
+                }
+                if (type in structural) return@mapNotNull null
+                val title = Jsoup.parse(module.optString("name")).text().ifBlank { if (type == "label") return@mapNotNull null else "Untitled" }
                 val (sectionIndex, section) = sectionOf[module.optString("sectionid")] ?: (Int.MAX_VALUE to "")
-                Triple(LemidaMaterial("$courseId:$type:$id", courseId, courseName, section, sectionIndex,
-                    Jsoup.parse(module.optString("name")).text().ifBlank { "Untitled" }, type, url.substringBefore('#')),
-                    placeOf[module.optString("id")] ?: Int.MAX_VALUE, index)
+                val link = if (type == "label") "${LemidaParser.BASE}/course/view.php?id=$courseId#module-$cm" else url.substringBefore('#')
+                Triple(LemidaMaterial("$courseId:$type:$id", courseId, courseName, section, sectionIndex, title, type, link),
+                    placeOf[cm] ?: Int.MAX_VALUE, index)
             }.sortedWith(compareBy({ it.first.sectionIndex }, { it.second }, { it.third }))
                 .map { it.first }.distinctBy { it.id }
         }
     }
+}
+
+/** Readable kinds of course content, for the quick filters and each row's description. */
+object LemidaContent {
+    const val FAVOURITES = "Favourites"
+    val categories = listOf("Files", "Folders", "Links", "Pages", "Text", "Forums", "Assignments", "Quizzes",
+        "Recordings", "Other")
+
+    fun category(type: String): String = when (type) {
+        "resource" -> "Files"
+        "folder" -> "Folders"
+        "url" -> "Links"
+        "page", "book" -> "Pages"
+        "label" -> "Text"
+        "forum", "hsuforum", "ouilforum" -> "Forums"
+        "assign", "assignment", "workshop", "vpl", "lti" -> "Assignments"
+        "quiz" -> "Quizzes"
+        "zoom", "bigbluebuttonbn", "panopto", "kalvidres", "kalvidpres", "videofile", "ouilvideocollection" -> "Recordings"
+        else -> "Other"
+    }
+}
+
+/** A module's own name, for rows of kinds Scholix has no better word for. */
+internal fun moduleName(type: String): String = when (type) {
+    "resource" -> "File"
+    "folder" -> "Folder"
+    "url" -> "Link"
+    "page", "book" -> "Page"
+    "label" -> "Text"
+    "forum", "hsuforum" -> "Forum"
+    "assign", "assignment" -> "Assignment"
+    "quiz" -> "Quiz"
+    "workshop" -> "Workshop"
+    "vpl" -> "Programming exercise"
+    "lti" -> "External tool"
+    "choice" -> "Poll"
+    "feedback", "questionnaire" -> "Survey"
+    "glossary" -> "Glossary"
+    "wiki" -> "Wiki"
+    "data" -> "Database"
+    "lesson" -> "Lesson"
+    "h5pactivity", "hvp" -> "Interactive content"
+    "scorm" -> "SCORM package"
+    "zoom", "bigbluebuttonbn" -> "Online meeting"
+    "attendance" -> "Attendance"
+    "chat" -> "Chat"
+    else -> type.replaceFirstChar { it.uppercase() }
 }

@@ -22,20 +22,49 @@ class LemidaMaterialsTest {
             ${module(30, "resource", 300, "תרגול 1 - קינמטיקה", 3)},
             ${module(31, "assign", 301, "תרגיל בית 1", 3)},
             ${module(32, "folder", 302, "תרגולים נוספים", 3, visible = false)},
-            ${module(40, "url", 400, "לוח מהשיעור", 4)}
+            ${module(40, "url", 400, "לוח מהשיעור", 4)},
+            {"id":"41","name":"<p>הקלטות השיעורים בפנופטו</p>","sectionid":"4","uservisible":true,"modname":"label"},
+            {"id":"42","name":"Subsection","sectionid":"4","uservisible":true,"modname":"subsection",
+             "url":"https://lemida.biu.ac.il/mod/subsection/view.php?id=420"},
+            ${module(43, "choice", 430, "בחירת קבוצת תרגול", 4)}
         ]}"""
 
-    @Test fun recitationsAndWhiteboardKeepTheirSectionsInLemidaOrder() {
+    @Test fun everythingInTheCourseKeepsItsSectionInLemidaOrder() {
         val items = LemidaMaterial.fromState(state, 77, "מכניקה")
-        assertEquals(listOf("סילבוס", "הרצאה 1", "תרגול 1 - קינמטיקה", "לוח מהשיעור"), items.map { it.title })
-        assertEquals(listOf("הרצאות", "הרצאות", "תרגולים", "לוח"), items.map { it.section })
-        assertEquals("77:resource:300", items[2].id)
-        assertEquals("url", items[3].type)
+        assertEquals(listOf("הודעות", "סילבוס", "הרצאה 1", "תרגול 1 - קינמטיקה", "תרגיל בית 1", "לוח מהשיעור",
+            "הקלטות השיעורים בפנופטו", "בחירת קבוצת תרגול"), items.map { it.title })
+        assertEquals(listOf("כללי", "הרצאות", "הרצאות", "תרגולים", "תרגולים", "לוח", "לוח", "לוח"), items.map { it.section })
+        assertEquals("77:resource:300", items[3].id)
+        // Homework keeps the same identity as on the assignment list, so it opens its details.
+        assertEquals("77:assign:301", items[4].id)
     }
 
-    @Test fun workAndHiddenModulesAreNotMaterial() {
+    @Test fun textBetweenActivitiesOpensItsPlaceInTheCourse() {
+        val label = LemidaMaterial.fromState(state, 77, "מכניקה").single { it.type == "label" }
+        assertEquals("77:label:41", label.id)
+        assertEquals("https://lemida.biu.ac.il/course/view.php?id=77#module-41", label.url)
+        assertEquals("Text", LemidaContent.category(label.type))
+    }
+
+    @Test fun hiddenAndStructuralModulesAreLeftOut() {
         val ids = LemidaMaterial.fromState(state, 77, "מכניקה").map { it.id }
-        assertTrue(ids.none { it.contains(":assign:") || it.contains(":forum:") || it.endsWith(":302") })
+        assertTrue(ids.none { it.endsWith(":302") || it.contains(":subsection:") })
+    }
+
+    @Test fun eachKindHasAQuickFilter() {
+        assertEquals("Files", LemidaContent.category("resource"))
+        assertEquals("Forums", LemidaContent.category("forum"))
+        assertEquals("Assignments", LemidaContent.category("assign"))
+        assertEquals("Other", LemidaContent.category("choice"))
+        assertTrue(LemidaContent.categories.containsAll(listOf("Files", "Links", "Text", "Other")))
+        assertEquals("Poll", moduleName("choice"))
+    }
+
+    @Test fun searchFindsContentByCourseSectionAndKind() {
+        val items = LemidaMaterial.fromState(state, 77, "מכניקה")
+        // "תרגיל בית 1" sits in the "תרגולים" section, so it matches too.
+        assertEquals(listOf("תרגול 1 - קינמטיקה", "תרגיל בית 1"), items.filter { it.matchesSearch("מכניקה תרגול 1") }.map { it.title })
+        assertTrue(items.single { it.type == "url" }.matchesSearch("link לוח"))
     }
 
     @Test fun materialsSurviveTheirStoredForm() {

@@ -25,11 +25,8 @@ data class LemidaCourse(val id: Int, val name: String) {
 
 data class Homework(val id: String, val courseId: Int, val course: String,
                     val title: String, val type: String, val url: String, val dates: String) {
-    fun matchesSearch(vararg queries: String): Boolean {
-        val searchable = "$title $course"
-        return queries.all { query -> query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-            .all { searchable.contains(it, ignoreCase = true) } }
-    }
+    fun matchesSearch(vararg queries: String): Boolean =
+        LemidaSearch.matches(queries.toList(), title, course, LemidaActivities.group(type), moduleName(type))
     fun json() = JSONObject().put("id", id).put("courseId", courseId).put("course", course)
         .put("title", title).put("type", type).put("url", url).put("dates", dates)
     companion object {
@@ -164,13 +161,13 @@ object LemidaParser {
     private fun activityIdentity(url: String): Pair<String, String>? = activity(url)
 
     /** Parse the endpoint and complete ID parameter, regardless of query ordering. */
-    internal fun activity(url: String): Pair<String, String>? = runCatching {
+    internal fun activity(url: String, anyType: Boolean = false): Pair<String, String>? = runCatching {
         val uri = URI(url)
         if (uri.scheme != "https" || !uri.host.equals("lemida.biu.ac.il", ignoreCase = true) ||
             uri.port !in setOf(-1, 443) || uri.userInfo != null) return null
         val type = Regex("^/mod/([a-z0-9]+)/view\\.php$")
             .matchEntire(uri.path.orEmpty())?.groupValues?.get(1)
-            ?.takeIf { it in LemidaActivities.types || it in LemidaMaterial.types } ?: return null
+            ?.takeIf { anyType || it in LemidaActivities.types || it in LemidaMaterial.types } ?: return null
         val ids = uri.rawQuery.orEmpty().split('&').mapNotNull { part ->
             val key = URLDecoder.decode(part.substringBefore('='), "UTF-8")
             if (key == "id") URLDecoder.decode(part.substringAfter('=', ""), "UTF-8") else null

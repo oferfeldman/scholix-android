@@ -578,7 +578,7 @@ fun MainScreen(
             if (lemidaSnapshot.account.isNotBlank()) lemidaSnapshot.courses.map { course ->
                 // What the course holds, which also tells apart two Lemida courses with one name.
                 val work = lemidaSnapshot.homework.count { it.courseId == course.id }
-                val files = lemidaSnapshot.materials.count { it.courseId == course.id }
+                val files = lemidaSnapshot.materials.count { it.courseId == course.id && it.type in com.feldman.scholix.lemida.LemidaMaterial.types }
                 JSONObject().put("platformId", "lemida:${lemidaSnapshot.account}")
                     .put("courseKey", course.id.toString()).put("name", course.name)
                     .put("status", listOfNotNull(

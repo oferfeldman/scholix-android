@@ -18,6 +18,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -175,6 +177,11 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var courseFilter by rememberSaveable(selectedCourseId) { mutableStateOf(selectedCourseId) }
     var typeFilter by rememberSaveable { mutableStateOf("all") }
+    var contentFilter by rememberSaveable { mutableStateOf("all") }
+    var editingFilters by remember { mutableStateOf(false) }
+    val favourites = rememberLemidaFavourites()
+    val workFilters = rememberLemidaQuickFilters("work", listOf(LemidaContent.FAVOURITES) + LemidaActivities.groups)
+    val contentFilters = rememberLemidaQuickFilters("content", listOf(LemidaContent.FAVOURITES) + LemidaContent.categories)
     var query by rememberSaveable { mutableStateOf("") }
     var options by remember { mutableStateOf(false) }
     val exportHomework = rememberHomeworkExportAction()
@@ -185,6 +192,11 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
     val materialScope = rememberCoroutineScope()
     DisposableEffect(materialFile) { val file = materialFile; onDispose { file?.delete() } }
     fun openMaterial(material: LemidaMaterial) {
+        // Assignments, quizzes and other work listed in a course open their Scholix details.
+        homework.firstOrNull { it.id == material.id && LemidaActivities.hasDetailPage(it.type) }?.let { work ->
+            if (onOpenItem != null) onOpenItem(work) else selectedId = work.id
+            return
+        }
         fun onLemida() = context.startActivity(com.feldman.scholix.browser.ScholixBrowserActivity.intent(context, material.url, material.title))
         if (material.type != "resource") { onLemida(); return }
         if (openingMaterial != null) return
@@ -242,32 +254,78 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
         Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) { CircularProgressIndicator() }
         return
     }
-    val visible = remember(homework, courseFilter, typeFilter, query, searchQuery, filesOnly, snapshot.updated) { homework.filter { (courseFilter == null || it.courseId == courseFilter) &&
-        (typeFilter == "all" || LemidaActivities.group(it.type) == typeFilter) &&
+    fun inFilter(filter: String, id: String, group: String) =
+        filter == "all" || (filter == LemidaContent.FAVOURITES && favourites.isItem(id)) || group == filter
+    // Assignment attachments on the course content page follow its Files and Favourites filters.
+    val attachmentFilter = if (contentFilter == "all" || contentFilter == "Files") "all" else contentFilter
+    val visible = remember(homework, courseFilter, typeFilter, attachmentFilter, query, searchQuery, filesOnly, snapshot.updated, favourites.items) { homework.filter { (courseFilter == null || it.courseId == courseFilter) &&
+        (if (filesOnly) inFilter(attachmentFilter, it.id, "") else inFilter(typeFilter, it.id, LemidaActivities.group(it.type))) &&
         (!filesOnly || repo.cachedDetail(it)?.pdfs?.isNotEmpty() == true) &&
         it.matchesSearch(query, searchQuery) } }
-    val materials = remember(snapshot.materials, courseFilter, query, searchQuery, filesOnly) {
+    val materials = remember(snapshot.materials, courseFilter, contentFilter, query, searchQuery, filesOnly, favourites.items) {
         if (!filesOnly) emptyList() else snapshot.materials.filter {
-            (courseFilter == null || it.courseId == courseFilter) && it.matchesSearch(query, searchQuery)
+            (courseFilter == null || it.courseId == courseFilter) && inFilter(contentFilter, it.id, LemidaContent.category(it.type)) &&
+                it.matchesSearch(query, searchQuery)
         }
     }
+    // One search finds everything: the assignment list also shows matching course content.
+    val searching = query.isNotBlank() || searchQuery.isNotBlank()
+    val alsoInCourses = remember(snapshot.materials, homework, courseFilter, query, searchQuery, filesOnly) {
+        if (filesOnly || !searching) emptyList() else {
+            val work = homework.map { it.id }.toSet()
+            snapshot.materials.filter { it.id !in work && (courseFilter == null || it.courseId == courseFilter) && it.matchesSearch(query, searchQuery) }.take(40)
+        }
+    }
+    val inCourse = { id: Int -> courseFilter == null || id == courseFilter }
+    val workChips = workFilters.chosen.filter { chip ->
+        if (chip == LemidaContent.FAVOURITES) homework.any { inCourse(it.courseId) && favourites.isItem(it.id) }
+        else homework.any { inCourse(it.courseId) && LemidaActivities.group(it.type) == chip }
+    }
+    val contentChips = contentFilters.chosen.filter { chip ->
+        if (chip == LemidaContent.FAVOURITES) snapshot.materials.any { inCourse(it.courseId) && favourites.isItem(it.id) }
+        else snapshot.materials.any { inCourse(it.courseId) && LemidaContent.category(it.type) == chip }
+    }
+    // A filter that was hidden or no longer matches anything shows everything again.
+    LaunchedEffect(workChips, contentChips) {
+        if (typeFilter != "all" && typeFilter !in workChips) typeFilter = "all"
+        if (contentFilter != "all" && contentFilter !in contentChips) contentFilter = "all"
+    }
+    if (editingFilters) {
+        val target = if (filesOnly) contentFilters else workFilters
+        LemidaQuickFiltersDialog(all = if (filesOnly) listOf(LemidaContent.FAVOURITES) + LemidaContent.categories
+            else listOf(LemidaContent.FAVOURITES) + LemidaActivities.groups, chosen = target.chosen,
+            onDismiss = { editingFilters = false }, onSave = { target.save(it); editingFilters = false },
+            onReset = { target.reset(); editingFilters = false })
+    }
+    @Composable
+    fun com.feldman.motion.MotionSectionScope.ContentRow(material: LemidaMaterial, withCourse: Boolean = false) {
+        val kind = moduleName(material.type)
+        StarredRow(title = material.title, key = material.id, onClick = { openMaterial(material) },
+            icon = rememberSymbolPainter(moduleSymbol(material.type)),
+            starred = favourites.isItem(material.id), onStar = { favourites.toggleItem(material.id) },
+            description = when {
+                openingMaterial == material.id -> "Opening…"
+                withCourse -> listOf(kind, material.course, material.section).filter { it.isNotBlank() }.joinToString(" · ")
+                else -> kind
+            })
+    }
     Box(Modifier.fillMaxSize()) {
-    MotionScaffold(modifier = Modifier.fillMaxSize(), topBar = { if (filesOnly && !com.feldman.scholix.LocalProviderHeaderVisible.current) SettingsTopBar("Files", onBack) }) {
+    MotionScaffold(modifier = Modifier.fillMaxSize(), topBar = { if (filesOnly && !com.feldman.scholix.LocalProviderHeaderVisible.current) SettingsTopBar("Course content", onBack) }) {
         if (!filesOnly && onBack != null) Item { com.feldman.motion.MotionBackButton(onClick = onBack) }
         if (coursePicker != null && !com.feldman.scholix.LocalProviderHeaderVisible.current) Item { coursePicker() }
         Item {
             LemidaHomeworkFilters(
-                count = visible.size, updated = updated, courses = courses,
+                count = visible.size, updated = updated, courses = favourites.starredFirst(courses) { it.id },
                 query = query, onQueryChange = { query = it },
                 courseFilter = courseFilter, onCourseChange = { courseFilter = it; onCourseFilterChange?.invoke(it) },
-                typeFilter = typeFilter, onTypeChange = { typeFilter = it },
-                groups = homework.filter { courseFilter == null || it.courseId == courseFilter }
-                    .map { LemidaActivities.group(it.type) }.toSet()
-                    .let { present -> LemidaActivities.groups.filter { it in present } },
+                typeFilter = if (filesOnly) contentFilter else typeFilter,
+                onTypeChange = { if (filesOnly) contentFilter = it else typeFilter = it },
+                groups = if (filesOnly) contentChips else workChips,
                 automaticUpdates = enabled,
                 showCourseFilters = coursePicker == null,
-                searchLabel = if (filesOnly) "Search files" else "Search assignments",
-                showTypeFilters = !filesOnly,
+                searchLabel = if (filesOnly) "Search course content" else "Search Lemida",
+                starredCourses = favourites.courses,
+                onEditFilters = { editingFilters = true },
                 // Refresh and Lemida's options sit beside the search box rather than on a row of their own.
                 actions = {
             IconButton(onClick = { LemidaSyncWorker.refresh(context, manual = true) }, enabled = updated > 0L && !syncing && !needsLogin) {
@@ -321,30 +379,27 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
             if (materials.isEmpty()) Item {
                 Column(Modifier.padding(12.dp)) {
                     Text(when {
-                        updated == 0L -> "Connect Lemida to see your course files."
-                        snapshot.materials.isEmpty() -> "Course files appear after the next Lemida update. Tap Refresh to update now."
-                        else -> "No course files match."
+                        updated == 0L -> "Connect Lemida to see your courses' content."
+                        snapshot.materials.isEmpty() -> "Course content appears after the next Lemida update. Tap Refresh to update now."
+                        else -> "Nothing in your courses matches."
                     })
                     if (selectedCourseId != null) TextButton(onClick = {
                         context.startActivity(com.feldman.scholix.browser.ScholixBrowserActivity.intent(context,
                             "${LemidaParser.BASE}/course/view.php?id=$selectedCourseId", "Course files"))
-                    }) { Text("Browse course files on Lemida") }
+                    }) { Text("Browse the course on Lemida") }
                 }
             }
             materialError?.let { message -> Item { Text(message, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp)) } }
             // Lemida's own course sections ("הרצאות", "תרגולים", "לוח"), in the course's order.
             materials.groupBy { it.courseId }.entries
                 .sortedByDescending { (_, items) -> items.maxOf { it.id.substringAfterLast(':').toLongOrNull() ?: 0L } }
-                .forEach { (_, inCourse) ->
-                if (courseFilter == null) Title(inCourse.first().course)
+                .let { favourites.starredFirst(it) { entry -> entry.key } }
+                .forEach { (courseId, inCourse) ->
+                if (courseFilter == null) Item { CourseHeading(inCourse.first().course, favourites.isCourse(courseId)) { favourites.toggleCourse(courseId) } }
                 inCourse.groupBy { it.sectionIndex to it.section }.forEach { (section, items) ->
                     Item { Text("${section.second.ifBlank { "General" }} · ${items.size}", style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    Section { items.forEach { material ->
-                        CourseRow(title = material.title, key = material.id, onClick = { openMaterial(material) },
-                            icon = rememberSymbolPainter(moduleSymbol(material.type)),
-                            description = if (openingMaterial == material.id) "Opening…" else moduleLabel(material.type))
-                    } }
+                    Section { items.forEach { material -> ContentRow(material) } }
                 }
             }
             if (visible.isNotEmpty()) Title("Assignment attachments")
@@ -354,13 +409,15 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
             filesOnly -> "No saved PDF attachments in this course yet."
             homework.isEmpty() -> "No assignments available yet. New activities will appear after an update."
             courseFilter != null && homework.none { it.courseId == courseFilter } -> "No assignments in this course yet. New activities will appear automatically."
-            else -> "No assignments matches. Try another search or choose All courses and All."
+            alsoInCourses.isNotEmpty() -> "No assignments match."
+            else -> "No assignments match. Try another search or choose All courses and All."
         }, modifier = Modifier.padding(24.dp)) }
         // Courses with the newest activity first, so this semester's courses lead and finished ones follow.
         visible.groupBy { it.courseId }.entries.sortedByDescending { (_, items) -> items.maxOf { LemidaActivities.recency(it) } }
+            .let { favourites.starredFirst(it) { entry -> entry.key } }
             .forEach { (courseId, group) ->
             val color = MotionThemeDefaults.VibrantIconBackgrounds[Math.floorMod(courseId, MotionThemeDefaults.VibrantIconBackgrounds.size)]
-            Title(group.first().course)
+            Item { CourseHeading(group.first().course, favourites.isCourse(courseId)) { favourites.toggleCourse(courseId) } }
             LemidaActivities.groups.forEach { label ->
                 val items = group.filter { LemidaActivities.group(it.type) == label }.sortedWith(compareBy<Homework> {
                     Regex("\\d+").find(it.title)?.value?.toIntOrNull() ?: Int.MAX_VALUE
@@ -369,13 +426,18 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
                     Item { Text("$label · ${items.size}", style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     Section { items.forEach { item ->
-                        PageItem(key = item.id, title = item.title, description = item.dates.takeIf { it.isNotBlank() },
+                        StarredRow(key = item.id, title = item.title, description = item.dates.takeIf { it.isNotBlank() },
                             icon = painterResource(if (item.type == "quiz") R.drawable.ic_schedule else R.drawable.ic_docs),
                             iconStyle = MotionSectionDefaults.iconStyle(containerColor = color.color, contentColor = color.onColor),
+                            starred = favourites.isItem(item.id), onStar = { favourites.toggleItem(item.id) },
                             onClick = { if (onOpenItem != null) onOpenItem(item) else selectedId = item.id })
                     } }
                 }
             }
+        }
+        if (alsoInCourses.isNotEmpty()) {
+            Title("Also in your courses")
+            Section { alsoInCourses.forEach { material -> ContentRow(material, withCourse = courseFilter == null) } }
         }
         BottomBarSpacer(minMargin = 24.dp)
     }
@@ -407,6 +469,10 @@ internal fun LemidaHomeworkFilters(
     /** What the search box searches; Files searches course material by its title and section. */
     searchLabel: String = "Search assignments",
     showTypeFilters: Boolean = true,
+    /** Starred courses, marked on their chips. */
+    starredCourses: Set<Int> = emptySet(),
+    /** Opens the choice of quick filters; no Edit chip when absent. */
+    onEditFilters: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -434,14 +500,18 @@ internal fun LemidaHomeworkFilters(
                 state = chips, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item(key = "all") { FilterChip(selected = courseFilter == null, onClick = { onCourseChange(null) }, label = { Text("All courses") }) }
                 items(courses.size, key = { courses[it].id }) { i -> val c = courses[i]
-                    FilterChip(selected = courseFilter == c.id, onClick = { onCourseChange(c.id) }, label = { Text(c.name, maxLines = 1) }) }
+                    FilterChip(selected = courseFilter == c.id, onClick = { onCourseChange(c.id) }, label = { Text(c.name, maxLines = 1) },
+                        leadingIcon = if (c.id in starredCourses) { { Icon(Icons.Filled.Star, "Favourite", Modifier.size(18.dp)) } } else null) }
             }
         }
         if (showTypeFilters) Row(Modifier.fillMaxWidth().testTag("homework-type-filters").horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             (listOf("all" to "All") + groups.map { it to it }).forEach { (type, label) ->
-                FilterChip(selected = typeFilter == type, onClick = { onTypeChange(type) }, label = { Text(label) })
+                FilterChip(selected = typeFilter == type, onClick = { onTypeChange(type) }, label = { Text(label) },
+                    leadingIcon = if (type == LemidaContent.FAVOURITES) { { Icon(Icons.Filled.Star, null, Modifier.size(18.dp)) } } else null)
             }
+            if (onEditFilters != null) AssistChip(onClick = onEditFilters, label = { Text("Edit") },
+                leadingIcon = { Icon(Icons.Default.Tune, null, Modifier.size(18.dp)) })
         }
     }
 }
@@ -627,4 +697,16 @@ internal fun LemidaHomeworkDetail(item: Homework, repo: LemidaRepository, accoun
         }
         BottomBarSpacer(minMargin = 24.dp)
     }
+}
+
+/** A course's name over its list, with the star that keeps it at the top. */
+@Composable
+private fun CourseHeading(name: String, starred: Boolean, onToggle: () -> Unit) {
+    // A Hebrew course name reads from the right, with its star at its end.
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides
+        com.feldman.scholix.openu.course.contentDirection(name)) { Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Text(name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.weight(1f).padding(start = 12.dp, end = 4.dp))
+        FavouriteButton(starred, name, onToggle)
+    } }
 }
