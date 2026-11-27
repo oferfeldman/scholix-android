@@ -180,7 +180,7 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
     var contentFilter by rememberSaveable { mutableStateOf("all") }
     var editingFilters by remember { mutableStateOf(false) }
     val favourites = rememberLemidaFavourites()
-    val workFilters = rememberLemidaQuickFilters("work", listOf(LemidaContent.FAVOURITES) + LemidaActivities.groups)
+    val workFilters = rememberLemidaQuickFilters("work", listOf(LemidaContent.FAVOURITES) + LemidaActivities.groups + LemidaActivities.RECITATIONS)
     val contentFilters = rememberLemidaQuickFilters("content", listOf(LemidaContent.FAVOURITES) + LemidaContent.categories)
     var query by rememberSaveable { mutableStateOf("") }
     var options by remember { mutableStateOf(false) }
@@ -268,17 +268,29 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
                 it.matchesSearch(query, searchQuery)
         }
     }
+    // Each course's recitation sheets, slides and recordings sit beside its homework.
+    val recitations = remember(snapshot.materials, homework, courseFilter, typeFilter, query, searchQuery, filesOnly, favourites.items) {
+        if (filesOnly) emptyList() else {
+            val work = homework.map { it.id }.toSet()
+            snapshot.materials.filter { it.id !in work && (courseFilter == null || it.courseId == courseFilter) &&
+                LemidaActivities.isRecitation(it.type, it.title, it.section) &&
+                inFilter(typeFilter, it.id, LemidaActivities.RECITATIONS) && it.matchesSearch(query, searchQuery) }
+        }
+    }
     // One search finds everything: the assignment list also shows matching course content.
     val searching = query.isNotBlank() || searchQuery.isNotBlank()
     val alsoInCourses = remember(snapshot.materials, homework, courseFilter, query, searchQuery, filesOnly) {
         if (filesOnly || !searching) emptyList() else {
             val work = homework.map { it.id }.toSet()
-            snapshot.materials.filter { it.id !in work && (courseFilter == null || it.courseId == courseFilter) && it.matchesSearch(query, searchQuery) }.take(40)
+            val shown = recitations.map { it.id }.toSet()
+            snapshot.materials.filter { it.id !in work && it.id !in shown && (courseFilter == null || it.courseId == courseFilter) && it.matchesSearch(query, searchQuery) }.take(40)
         }
     }
     val inCourse = { id: Int -> courseFilter == null || id == courseFilter }
     val workChips = workFilters.chosen.filter { chip ->
-        if (chip == LemidaContent.FAVOURITES) homework.any { inCourse(it.courseId) && favourites.isItem(it.id) }
+        if (chip == LemidaContent.FAVOURITES) homework.any { inCourse(it.courseId) && favourites.isItem(it.id) } ||
+            snapshot.materials.any { inCourse(it.courseId) && favourites.isItem(it.id) && LemidaActivities.isRecitation(it.type, it.title, it.section) }
+        else if (chip == LemidaActivities.RECITATIONS) snapshot.materials.any { inCourse(it.courseId) && LemidaActivities.isRecitation(it.type, it.title, it.section) }
         else homework.any { inCourse(it.courseId) && LemidaActivities.group(it.type) == chip }
     }
     val contentChips = contentFilters.chosen.filter { chip ->
@@ -293,12 +305,12 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
     if (editingFilters) {
         val target = if (filesOnly) contentFilters else workFilters
         LemidaQuickFiltersDialog(all = if (filesOnly) listOf(LemidaContent.FAVOURITES) + LemidaContent.categories
-            else listOf(LemidaContent.FAVOURITES) + LemidaActivities.groups, chosen = target.chosen,
+            else listOf(LemidaContent.FAVOURITES) + LemidaActivities.groups + LemidaActivities.RECITATIONS, chosen = target.chosen,
             onDismiss = { editingFilters = false }, onSave = { target.save(it); editingFilters = false },
             onReset = { target.reset(); editingFilters = false })
     }
     @Composable
-    fun com.feldman.motion.MotionSectionScope.ContentRow(material: LemidaMaterial, withCourse: Boolean = false) {
+    fun com.feldman.motion.MotionSectionScope.ContentRow(material: LemidaMaterial, withCourse: Boolean = false, withSection: Boolean = false) {
         val kind = moduleName(material.type)
         StarredRow(title = material.title, key = material.id, onClick = { openMaterial(material) },
             icon = rememberSymbolPainter(moduleSymbol(material.type)),
@@ -306,6 +318,7 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
             description = when {
                 openingMaterial == material.id -> "Opening…"
                 withCourse -> listOf(kind, material.course, material.section).filter { it.isNotBlank() }.joinToString(" · ")
+                withSection -> listOf(kind, material.section).filter { it.isNotBlank() }.joinToString(" · ")
                 else -> kind
             })
     }
@@ -404,7 +417,7 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
             }
             if (visible.isNotEmpty()) Title("Assignment attachments")
         }
-        if (visible.isEmpty() && !(filesOnly && materials.isNotEmpty())) Item { Text(when {
+        if (visible.isEmpty() && recitations.isEmpty() && !(filesOnly && materials.isNotEmpty())) Item { Text(when {
             updated == 0L -> "Connect Lemida to see your assignments."
             filesOnly -> "No saved PDF attachments in this course yet."
             homework.isEmpty() -> "No assignments available yet. New activities will appear after an update."
@@ -413,11 +426,17 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
             else -> "No assignments match. Try another search or choose All courses and All."
         }, modifier = Modifier.padding(24.dp)) }
         // Courses with the newest activity first, so this semester's courses lead and finished ones follow.
-        visible.groupBy { it.courseId }.entries.sortedByDescending { (_, items) -> items.maxOf { LemidaActivities.recency(it) } }
-            .let { favourites.starredFirst(it) { entry -> entry.key } }
-            .forEach { (courseId, group) ->
+        val recitationsByCourse = recitations.groupBy { it.courseId }
+        val workByCourse = visible.groupBy { it.courseId }
+        (workByCourse.keys + recitationsByCourse.keys).toList().sortedByDescending { courseId ->
+            maxOf(workByCourse[courseId]?.maxOf { LemidaActivities.recency(it) } ?: 0L,
+                recitationsByCourse[courseId]?.maxOf { it.id.substringAfterLast(':').toLongOrNull() ?: 0L } ?: 0L)
+        }.let { favourites.starredFirst(it) { id -> id } }
+            .forEach { courseId ->
+            val group = workByCourse[courseId].orEmpty()
             val color = MotionThemeDefaults.VibrantIconBackgrounds[Math.floorMod(courseId, MotionThemeDefaults.VibrantIconBackgrounds.size)]
-            Item { CourseHeading(group.first().course, favourites.isCourse(courseId)) { favourites.toggleCourse(courseId) } }
+            val courseName = group.firstOrNull()?.course ?: recitationsByCourse[courseId].orEmpty().first().course
+            Item { CourseHeading(courseName, favourites.isCourse(courseId)) { favourites.toggleCourse(courseId) } }
             LemidaActivities.groups.forEach { label ->
                 val items = group.filter { LemidaActivities.group(it.type) == label }.sortedWith(compareBy<Homework> {
                     Regex("\\d+").find(it.title)?.value?.toIntOrNull() ?: Int.MAX_VALUE
@@ -433,6 +452,12 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
                             onClick = { if (onOpenItem != null) onOpenItem(item) else selectedId = item.id })
                     } }
                 }
+            }
+            recitationsByCourse[courseId]?.let { items ->
+                Item { Text("${LemidaActivities.RECITATIONS} · ${items.size}", style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                // In Lemida's order, with the section each sits in ("שבוע 3", "תגבור 4").
+                Section { items.forEach { material -> ContentRow(material, withSection = true) } }
             }
         }
         if (alsoInCourses.isNotEmpty()) {

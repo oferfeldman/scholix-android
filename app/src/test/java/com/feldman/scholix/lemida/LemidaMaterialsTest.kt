@@ -1,6 +1,7 @@
 package com.feldman.scholix.lemida
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -58,6 +59,9 @@ class LemidaMaterialsTest {
         assertEquals("Other", LemidaContent.category("choice"))
         assertTrue(LemidaContent.categories.containsAll(listOf("Files", "Links", "Text", "Other")))
         assertEquals("Poll", moduleName("choice"))
+        // Bar-Ilan posts lecture recordings as videostream activities.
+        assertEquals("Recordings", LemidaContent.category("videostream"))
+        assertEquals("Recording", moduleName("videostream"))
     }
 
     @Test fun searchFindsContentByCourseSectionAndKind() {
@@ -65,6 +69,23 @@ class LemidaMaterialsTest {
         // "תרגיל בית 1" sits in the "תרגולים" section, so it matches too.
         assertEquals(listOf("תרגול 1 - קינמטיקה", "תרגיל בית 1"), items.filter { it.matchesSearch("מכניקה תרגול 1") }.map { it.title })
         assertTrue(items.single { it.type == "url" }.matchesSearch("link לוח"))
+    }
+
+    @Test fun recitationsAreFoundByTitleOrSection() {
+        assertTrue(LemidaActivities.isRecitation("resource", "תרגול - 1", "שבוע 1"))
+        assertTrue(LemidaActivities.isRecitation("resource", "מצגת תירגול 2", "כללי"))
+        assertTrue(LemidaActivities.isRecitation("resource", "קובץ שאלות", "תגבור 4"))
+        assertTrue(LemidaActivities.isRecitation("videostream", "הקלטת תרגול 3", "תירגולים"))
+        assertTrue(LemidaActivities.isRecitation("resource", "Recitation 5 slides", "Week 5"))
+        // Homework handed in through an assignment stays homework, and other files stay out.
+        assertFalse(LemidaActivities.isRecitation("assign", "הגשת תרגול 4", "שבוע 4"))
+        assertFalse(LemidaActivities.isRecitation("resource", "Whiteboard - Week 3", "שבוע 3"))
+    }
+
+    @Test fun textIsRecognisedByItsPluginNotItsTranslatedName() {
+        val state = """{"section":[{"id":"1","title":"כללי","cmlist":["5"]}],
+            "cm":[{"id":"5","name":"הקלטות בפנופטו","sectionid":"1","uservisible":true,"module":"label","modname":"אזור טקסט ומדיה"}]}"""
+        assertEquals(listOf("77:label:5"), LemidaMaterial.fromState(state, 77, "מכניקה").map { it.id })
     }
 
     @Test fun materialsSurviveTheirStoredForm() {

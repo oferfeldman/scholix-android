@@ -89,6 +89,10 @@ android {
     // Explicit opt-in for a privately sideloaded debug build; never added to release.
     if (providers.gradleProperty("scholix.directSms").orNull == "true") {
         sourceSets["debug"].manifest.srcFile("src/directSms/AndroidManifest.xml")
+        // Android 17 holds texts containing a one-time code back for three hours from apps that
+        // target it, which forced Google's "share this message" sheet on every sign-in. This
+        // private build reads the Microsoft code directly with the granted RECEIVE_SMS instead.
+        defaultConfig.targetSdk = 36
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11

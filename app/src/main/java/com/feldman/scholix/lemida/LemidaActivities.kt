@@ -51,6 +51,21 @@ object LemidaActivities {
     private val solutionWords = Regex("פתרון|פתרונות|תשובות|\\bsolutions?\\b|\\bsol\\b|\\banswers?\\b",
         RegexOption.IGNORE_CASE)
 
+    /** Recitations (תרגול, also spelled תירגול), reinforcement sessions (תגבור) and tutorials. */
+    private val recitationWords = Regex("תרגול|תירגול|תגבור|\\brecitations?\\b|\\btutorials?\\b|\\btirgul", RegexOption.IGNORE_CASE)
+
+    /** Posted kinds a recitation can be: sheets, slides, links, folders, pages and recordings. */
+    private val recitationTypes = setOf("resource", "url", "folder", "page", "book", "videostream", "videofile")
+
+    const val RECITATIONS = "Recitations"
+
+    /**
+     * Whether posted course material named [title] in [section] belongs to the course's
+     * recitations: "תרגול - 1", "מצגת תרגול 3", or a question file in a "תגבור 4" section.
+     */
+    fun isRecitation(type: String, title: String, section: String): Boolean =
+        type in recitationTypes && (recitationWords.containsMatchIn(title) || recitationWords.containsMatchIn(section))
+
     /** Whether posted material named [title] is an exercise to do, rather than its solution or notes. */
     fun isExerciseTitle(title: String): Boolean =
         exerciseWords.containsMatchIn(title) && !solutionWords.containsMatchIn(title)

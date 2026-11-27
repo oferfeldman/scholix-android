@@ -16,7 +16,7 @@ object LemidaSms {
         (() => {
           if (location.origin !== 'https://login.microsoftonline.com') return 'other';
           delete window.__scholixMfaChoice;
-          const visible = e => e && !!e.getClientRects().length && !['hidden', 'collapse'].includes(getComputedStyle(e).visibility);
+          const visible = e => { if (!e || !e.getClientRects().length) return false; const s = getComputedStyle(e); if (['hidden', 'collapse'].includes(s.visibility) || s.opacity === '0') return false; const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && r.right + scrollX > 0 && r.bottom + scrollY > 0 && r.left + scrollX < document.documentElement.scrollWidth && !e.closest('.moveOffScreen'); };
           const enabled = e => visible(e) && !e.matches(':disabled') && !e.closest('[aria-disabled="true"], [inert]');
           const input = document.querySelector('#idTxtBx_SAOTCC_OTC');
           if (visible(input)) return enabled(input) && !input.readOnly ? 'otp' : 'otp-waiting';
@@ -72,7 +72,7 @@ object LemidaSms {
               if (location.origin !== 'https://login.microsoftonline.com') return false;
               const input = document.querySelector('#idTxtBx_SAOTCC_OTC');
               const submit = document.querySelector('#idSubmit_SAOTCC_Continue');
-              const visible = e => e && !!e.getClientRects().length && !['hidden', 'collapse'].includes(getComputedStyle(e).visibility);
+              const visible = e => { if (!e || !e.getClientRects().length) return false; const s = getComputedStyle(e); if (['hidden', 'collapse'].includes(s.visibility) || s.opacity === '0') return false; const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && r.right + scrollX > 0 && r.bottom + scrollY > 0 && r.left + scrollX < document.documentElement.scrollWidth && !e.closest('.moveOffScreen'); };
               const enabled = e => visible(e) && !e.matches(':disabled') && !e.closest('[aria-disabled="true"], [inert]');
               if (!enabled(input) || input.readOnly || !visible(submit)) return false;
               if (input.value !== '$code') {

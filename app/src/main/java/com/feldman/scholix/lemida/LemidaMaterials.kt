@@ -73,7 +73,8 @@ data class LemidaMaterial(
                 val cm = module.optString("id")
                 val (type, id) = LemidaParser.activity(url, anyType = true) ?: run {
                     // Text and media placed between activities has no page of its own.
-                    val name = module.optString("modname")
+                    // "module" is the plugin name; "modname" is its translated display name.
+                    val name = module.optString("module").ifBlank { module.optString("modname") }
                     if (name == "label" && Regex("[0-9]+").matches(cm)) "label" to cm else return@mapNotNull null
                 }
                 if (type in structural) return@mapNotNull null
@@ -103,7 +104,7 @@ object LemidaContent {
         "forum", "hsuforum", "ouilforum" -> "Forums"
         "assign", "assignment", "workshop", "vpl", "lti" -> "Assignments"
         "quiz" -> "Quizzes"
-        "zoom", "bigbluebuttonbn", "panopto", "kalvidres", "kalvidpres", "videofile", "ouilvideocollection" -> "Recordings"
+        "videostream", "zoom", "bigbluebuttonbn", "panopto", "kalvidres", "kalvidpres", "videofile", "ouilvideocollection" -> "Recordings"
         else -> "Other"
     }
 }
@@ -129,7 +130,9 @@ internal fun moduleName(type: String): String = when (type) {
     "lesson" -> "Lesson"
     "h5pactivity", "hvp" -> "Interactive content"
     "scorm" -> "SCORM package"
+    "videostream", "videofile" -> "Recording"
     "zoom", "bigbluebuttonbn" -> "Online meeting"
+    "board" -> "Board"
     "attendance" -> "Attendance"
     "chat" -> "Chat"
     else -> type.replaceFirstChar { it.uppercase() }

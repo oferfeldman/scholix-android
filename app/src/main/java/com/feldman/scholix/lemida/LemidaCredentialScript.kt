@@ -48,7 +48,7 @@ internal object LemidaCredentialScript {
               const action = '$action', email = $emailJson, password = $passwordJson;
               const result = value => action === 'probe' ? value : false;
               if (window.top !== window || location.origin !== 'https://login.microsoftonline.com') return result('other');
-              const visible = e => e && !!e.getClientRects().length && !['hidden', 'collapse'].includes(getComputedStyle(e).visibility);
+              const visible = e => { if (!e || !e.getClientRects().length) return false; const s = getComputedStyle(e); if (['hidden', 'collapse'].includes(s.visibility) || s.opacity === '0') return false; const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && r.right + scrollX > 0 && r.bottom + scrollY > 0 && r.left + scrollX < document.documentElement.scrollWidth && !e.closest('.moveOffScreen'); };
               const enabled = e => visible(e) && !e.matches(':disabled') && !e.closest('[aria-disabled="true"], [inert]');
               const captcha = [...document.querySelectorAll('[id*="captcha" i], iframe[src*="captcha" i], iframe[src*="arkose" i]')].some(visible);
               const error = [...document.querySelectorAll('#passwordError, #usernameError, #errorText')].some(e => visible(e) && e.textContent.trim());
