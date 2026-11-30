@@ -57,6 +57,41 @@ class QuestionHeadingsTest {
         assertEquals(listOf("1", "2"), QuestionHeadings.find(words).questions.map { it.number })
     }
 
+    @Test fun aQuestionThatRunsOntoTheNextPageSkipsThatPagesHeaderAndFooter() {
+        fun line(page: Int, top: Float, text: String, bottom: Float = top + .015f) = PdfWord(page, top, bottom, .2f, .88f, text)
+        // The same university and course banner on every page, a page number at the foot of each.
+        // The logo is an image that reaches below the banner's text.
+        val banner = (0..2).flatMap { page -> listOf(line(page, .05f, "אוניברסיטה | המחלקה לפיזיקה | מכניקה – 86115", .07f),
+            PdfWord(page, .007f, .088f, .06f, .16f, "$IMAGE_MARK 0.10×0.08"), line(page, .95f, "${page + 1}")) }
+        val words = banner + listOf(line(0, .12f, "תרגיל בית 6"),
+            line(0, .2f, "שאלה 1 :"), line(0, .7f, "שאלה 2 :"), line(0, .85f, "נתון גוף"),
+            // Question 2 continues at the top of page 2; question 3 sits right under the banner on page 2 and
+            // question 4 starts right under the banner on page 3, so 3 ends exactly at the foot of page 2.
+            line(1, .11f, "המשך הנתונים"), line(1, .5f, "שאלה 3 :"), line(1, .6f, "חשבו"),
+            line(2, .1081f, "שאלה 4 :"), line(2, .3f, "הוכיחו"))
+        val printed = QuestionHeadings.find(words)
+        assertEquals(listOf("1", "2", "3", "4"), printed.questions.map { it.number })
+        val crops = QuestionCrops.of(printed, words, 3)
+        assertEquals(listOf(PageBand(0, .19f, .695f)), crops[0])
+        // Ends above page 1's number, continues below page 2's banner.
+        assertEquals(listOf(PageBand(0, .69f, .945f), PageBand(1, .096f, .495f)), crops[1].map { it.rounded() })
+        assertEquals("No strip of the next page's banner", listOf(PageBand(1, .49f, .945f)), crops[2].map { it.rounded() })
+        assertEquals(listOf(PageBand(2, .0981f, .945f)), crops[3].map { it.rounded() })
+    }
+
+    @Test fun headingsAtTheTopOfSeveralPagesAreNotTakenForAHeader() {
+        fun line(page: Int, top: Float, text: String) = PdfWord(page, top, top + .015f, .5f, .88f, text)
+        // Figures of different sizes at the top of two pages are not a repeated logo either.
+        val words = listOf(line(0, .05f, "שאלה 1 :"), line(0, .5f, "נתון"), line(1, .05f, "שאלה 2 :"),
+            line(1, .5f, "נתון"), line(2, .05f, "שאלה 3 :"),
+            PdfWord(1, 0f, .03f, .2f, .5f, "$IMAGE_MARK 0.30×0.03"), PdfWord(2, 0f, .03f, .2f, .6f, "$IMAGE_MARK 0.40×0.03"))
+        val printed = QuestionHeadings.find(words)
+        val crops = QuestionCrops.of(printed, words, 3)
+        assertEquals(listOf(PageBand(0, .04f, 1f), PageBand(1, 0f, .045f)), crops[0].map { it.rounded() })
+    }
+
+    private fun PageBand.rounded() = PageBand(page, Math.round(top * 10000) / 10000f, Math.round(bottom * 10000) / 10000f)
+
     /**
      * Optional check against real homework PDFs, which stay outside source control: point
      * SCHOLIX_PDF_WORDS at a folder of word dumps (page, top, bottom, left, right, text per line, tab separated).
@@ -70,9 +105,13 @@ class QuestionHeadingsTest {
                 if (cells.size < 6) null else PdfWord(cells[0].toInt(), cells[1].toFloat(), cells[2].toFloat(),
                     cells[3].toFloat(), cells[4].toFloat(), cells.drop(5).joinToString("\t"))
             }
-            val found = QuestionHeadings.find(words)
+            val found = QuestionHeadings.find(words.filterNot { it.text.startsWith(IMAGE_MARK) })
+            val crops = QuestionCrops.of(found, words, words.maxOf { it.page } + 1)
             File(directory, file.nameWithoutExtension + ".found.txt").writeText(
-                found.questions.joinToString("\n") { "${it.number}\tpage ${it.page + 1}\t${"%.3f".format(it.top)}\t${it.section.orEmpty()}" },
+                found.questions.zip(crops).joinToString("\n") { (it, bands) ->
+                    "${it.number}\tpage ${it.page + 1}\t${"%.3f".format(it.top)}\t${it.section.orEmpty()}\t" +
+                        bands.joinToString(" ") { band -> "p${band.page + 1}:${"%.3f".format(band.top)}-${"%.3f".format(band.bottom)}" }
+                },
                 Charsets.UTF_8)
         }
     }

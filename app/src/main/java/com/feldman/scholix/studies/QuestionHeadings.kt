@@ -103,3 +103,68 @@ internal object QuestionHeadings {
         }
     }
 }
+
+/** Starts the placeholder word for an image drawn on the page; its text is the image's size. */
+internal const val IMAGE_MARK = '\uFFFC'
+
+/** A slice of one page; [top] and [bottom] are fractions of the page height. */
+internal data class PageBand(val page: Int, val top: Float, val bottom: Float)
+
+/**
+ * Where each printed question is on the pages. A question ends where the next question or part begins. When it
+ * runs onto another page it continues below that page's running header (the university and course line every
+ * page repeats) and stops above the running footer, so the banner never lands in the middle of a question, and a
+ * question that ends exactly at the foot of its page gets no strip of the next page's header at all.
+ */
+internal object QuestionCrops {
+    private const val HEADER_BAND = .16f
+    private const val FOOTER_BAND = .88f
+
+    fun of(printed: PrintedQuestions, words: List<PdfWord>, pageCount: Int): List<List<PageBand>> {
+        val headings = (printed.questions.map { it.page to it.top } + printed.sections.map { it.page to it.top }).toSet()
+        // An image is a line of its own: grouped with text it could hide a heading or join the header.
+        val (images, text) = words.partition { it.text.startsWith(IMAGE_MARK) }
+        val lines = (QuestionHeadings.lines(text) + images.map { listOf(it) })
+            .filter { (it.first().page to it.minOf { w -> w.top }) !in headings }
+        val headerBottom = margins(lines.filter { it.maxOf { w -> w.bottom } <= HEADER_BAND }, fromTop = true)
+        val footerTop = margins(lines.filter { it.minOf { w -> w.top } >= FOOTER_BAND }, fromTop = false)
+        val ordered = printed.questions
+        return ordered.mapIndexed { index, start ->
+            val end = (ordered.drop(index + 1).map { it.page to it.top } + printed.sections.map { it.page to it.top })
+                .filter { (page, top) -> page > start.page || page == start.page && top > start.top }
+                .minWithOrNull(compareBy({ it.first }, { it.second }))
+            (start.page..(end?.first ?: (pageCount - 1))).mapNotNull { page ->
+                val top = if (page == start.page) (start.top - .01f).coerceAtLeast(0f)
+                    else headerBottom[page]?.let { it + .008f } ?: 0f
+                val bottom = if (page == end?.first) (end.second - .005f).coerceAtMost(1f)
+                    else footerTop[page]?.let { it - .005f } ?: 1f
+                // The header sits above [top], so any text between is the question's own.
+                val content = words.any { it.page == page && it.text.isNotBlank() && it.top >= top && it.bottom <= bottom + .002f }
+                when {
+                    bottom <= top -> null
+                    // What is left of a continuation page above the next heading is only the header's margin.
+                    page != start.page && bottom - top < .03f && !content -> null
+                    else -> PageBand(page, top, bottom)
+                }
+            }
+        }
+    }
+
+    /**
+     * Per page, the edge of the lines that repeat (numbers aside, so page numbers count) on at least two pages,
+     * taken from the page edge inward until the first line that is the page's own.
+     */
+    private fun margins(band: List<List<PdfWord>>, fromTop: Boolean): Map<Int, Float> {
+        // An image is the same logo only at the same place and size; text may differ in its numbers (page 2, page 3).
+        fun key(line: List<PdfWord>) = line.singleOrNull()?.takeIf { it.text.startsWith(IMAGE_MARK) }
+            ?.let { "%s %.2f %.2f %.2f %.2f".format(java.util.Locale.ROOT, it.text, it.left, it.top, it.right, it.bottom) }
+            ?: line.joinToString(" ") { it.text }.replace(Regex("\\d+"), "#").replace(Regex("\\s+"), " ").trim()
+        val pagesByKey = band.groupBy(::key).mapValues { (_, lines) -> lines.map { it.first().page }.toSet() }
+        return band.groupBy { it.first().page }.mapNotNull { (page, lines) ->
+            val inward = if (fromTop) lines.sortedBy { it.minOf { w -> w.top } } else lines.sortedByDescending { it.maxOf { w -> w.bottom } }
+            val running = inward.takeWhile { pagesByKey.getValue(key(it)).size >= 2 }
+            if (running.isEmpty()) null
+            else page to if (fromTop) running.maxOf { it.maxOf { w -> w.bottom } } else running.minOf { it.minOf { w -> w.top } }
+        }.toMap()
+    }
+}

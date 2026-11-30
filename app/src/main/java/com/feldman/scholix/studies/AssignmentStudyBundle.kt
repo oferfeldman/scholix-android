@@ -1,7 +1,12 @@
 package com.feldman.scholix.studies
 
 import android.content.Context
+import android.graphics.Path
+import android.graphics.PointF
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.contentstream.PDFGraphicsStreamEngine
+import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImage
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
@@ -54,18 +59,10 @@ object AssignmentStudyBundle {
                                 questions.put(question("$sourceId-page-$page", source.name, "Page ${page + 1}",
                                     JSONArray().put(crop(sourceId, page, 0f, 1f))))
                             }
-                        } else prompts.forEachIndexed { questionIndex, start ->
-                            // A question ends where the next question or part (such as the bonus exercises) begins.
-                            val end = (prompts.drop(questionIndex + 1).map { it.page to it.top } +
-                                printed.sections.map { it.page to it.top })
-                                .filter { (page, top) -> page > start.page || page == start.page && top > start.top }
-                                .minWithOrNull(compareBy({ it.first }, { it.second }))
+                        } else QuestionCrops.of(printed, words + pageImages(pdf), pdf.numberOfPages).forEachIndexed { questionIndex, bands ->
+                            val start = prompts[questionIndex]
                             val crops = JSONArray()
-                            for (page in start.page..(end?.first ?: (pdf.numberOfPages - 1))) {
-                                val top = if (page == start.page) (start.top - .01f).coerceAtLeast(0f) else 0f
-                                val bottom = if (page == end?.first) (end.second - .005f).coerceAtMost(1f) else 1f
-                                if (bottom > top) crops.put(crop(sourceId, page, top, bottom))
-                            }
+                            bands.forEach { crops.put(crop(sourceId, it.page, it.top, it.bottom)) }
                             val entry = question("$sourceId-question-${start.number.trimEnd('*')}-$questionIndex", source.name, start.number, crops)
                             start.section?.let { title ->
                                 val folderId = "$sourceId-part-" + printed.sections.indexOfFirst { it.title == title }
@@ -102,6 +99,43 @@ object AssignmentStudyBundle {
                 require(bundle.length() <= 40L * 1024 * 1024) { "The study exceeds the 40 MB transfer limit." }
             }
         }
+
+    /**
+     * Where each image is drawn, as a placeholder word named by its size, so a logo repeated in the same place on
+     * every page counts as part of the running header and a figure counts as the question's own content.
+     */
+    private fun pageImages(pdf: PDDocument): List<PdfWord> = pdf.pages.flatMapIndexed { index, page ->
+        val box = page.cropBox
+        val images = mutableListOf<PdfWord>()
+        runCatching {
+            object : PDFGraphicsStreamEngine(page) {
+                override fun drawImage(pdImage: PDImage) {
+                    val m = graphicsState.currentTransformationMatrix
+                    // The unit square, mapped by the current matrix, is where the image lands (PDF y grows upwards).
+                    val corners = listOf(m.transformPoint(0f, 0f), m.transformPoint(1f, 0f), m.transformPoint(0f, 1f), m.transformPoint(1f, 1f))
+                    val top = (box.upperRightY - corners.maxOf { it.y }) / box.height
+                    val bottom = (box.upperRightY - corners.minOf { it.y }) / box.height
+                    val left = (corners.minOf { it.x } - box.lowerLeftX) / box.width
+                    val right = (corners.maxOf { it.x } - box.lowerLeftX) / box.width
+                    if (bottom > 0f && top < 1f && bottom - top > .002f)
+                        images += PdfWord(index, top, bottom, left, right, "$IMAGE_MARK %.2f×%.2f".format(java.util.Locale.ROOT, right - left, bottom - top))
+                }
+                override fun appendRectangle(p0: PointF, p1: PointF, p2: PointF, p3: PointF) = Unit
+                override fun clip(windingRule: Path.FillType) = Unit
+                override fun moveTo(x: Float, y: Float) = Unit
+                override fun lineTo(x: Float, y: Float) = Unit
+                override fun curveTo(x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) = Unit
+                override fun getCurrentPoint() = PointF()
+                override fun closePath() = Unit
+                override fun endPath() = Unit
+                override fun strokePath() = Unit
+                override fun fillPath(windingRule: Path.FillType) = Unit
+                override fun fillAndStrokePath(windingRule: Path.FillType) = Unit
+                override fun shadingFill(shadingName: COSName) = Unit
+            }.processPage(page)
+        }
+        images
+    }
 
     /** Answers are worked out by hand, so studies open on Documents' "Math grid" paper preset. */
     private val MATH_GRID get() = JSONObject().put("type", "MATH").put("lineCount", 72)
