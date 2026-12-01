@@ -731,7 +731,9 @@ fun MainScreen(
     val backStack = rememberMotionDestBackStack(startDestination)
     // Opening the app on its default Grades page is not a request for an Inbar SMS.
     var userOpenedPages by remember { mutableStateOf<Set<AppDest>>(emptySet()) }
-    fun navigateFromUser(destination: MotionDest, topLevel: Boolean = false) {
+    // providerId: the account the user just picked. It must win over providerFor(), which still sees
+    // the previous selection during this frame and would put the old account straight back.
+    fun navigateFromUser(destination: MotionDest, topLevel: Boolean = false, providerId: String? = null) {
         if (destination is ProviderGrades) {
             selectedProviderId = destination.providerId
             userOpenedPages = userOpenedPages + AppDest.Grades
@@ -752,7 +754,7 @@ fun MainScreen(
             while (backStack.backStack.lastOrNull()?.courseScope() != null) backStack.pop()
             backStack.navigateTo(destination)
         } else if (topLevel) {
-            providerFor(destination)?.let { selectedProviderId = it }
+            (providerId ?: providerFor(destination))?.let { selectedProviderId = it }
             backStack.navigateTop(destination)
             if (destination == mainDestination || destination == AppDest.Grades) {
                 while (backStack.backStack.lastOrNull() != destination) {
@@ -920,7 +922,7 @@ fun MainScreen(
                         val target = (currentScreen as? AppDest)?.takeIf { id == activeProviderId && it in pages }
                             ?: pages.firstOrNull() ?: AppDest.Tiktek
                         if (id != activeProviderId) backStack.resetTo(target)
-                        navigateFromUser(target, topLevel = true)
+                        navigateFromUser(target, topLevel = true, providerId = id)
                     } else if (id == "lemida") {
                         // A Lemida course narrows the Assignments or Materials page in place; the bar stays.
                         lemidaCourse = course.optString("courseKey").toIntOrNull()
@@ -929,7 +931,7 @@ fun MainScreen(
                             else -> AppDest.Homework
                         }
                         if (courseScope != null) backStack.resetTo(page)
-                        navigateFromUser(page, topLevel = true)
+                        navigateFromUser(page, topLevel = true, providerId = id)
                     } else {
                         val sections = courseSections(provider, course)
                         val preferred = if (id != activeProviderId) com.feldman.scholix.courses.CourseSectionKind.OVERVIEW
