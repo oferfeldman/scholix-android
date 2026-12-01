@@ -69,6 +69,8 @@ fun DriveMaterialsPage(searchQuery: String = "") {
     val stack = remember { mutableStateListOf<DriveItem>() }
     var query by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var pullRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(busy) { if (!busy) pullRefreshing = false }
     var operation by remember {mutableStateOf<Job?>(null)}
     var operationId by remember {mutableIntStateOf(0)}
     var error by remember { mutableStateOf("") }
@@ -233,7 +235,9 @@ fun DriveMaterialsPage(searchQuery: String = "") {
             if (tab == "followed" && folder == null) Text(if(state.followed.isEmpty())"Open a folder from Shared with me or My Drive, then follow it for automatic updates." else "Your followed folders update automatically.",
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp))
             scrollStates.SaveableStateProvider("${state.account}:$tab:${folder?.effectiveId.orEmpty()}") {
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            com.feldman.scholix.ui.components.ScholixPullToRefresh(refreshing = pullRefreshing,
+                onRefresh = { if (!busy && tab != "offline") { pullRefreshing = true; refresh() } }, modifier = Modifier.weight(1f)) {
+            LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (items.isEmpty()) item { Text(if (query.isNotBlank() || searchQuery.isNotBlank()) "No matching materials." else
                     if (tab == "offline") "No files saved offline." else "No folders or files to show yet.", Modifier.padding(vertical = 16.dp)) }
                 items(items, key = { it.id }) { item ->
@@ -260,6 +264,7 @@ fun DriveMaterialsPage(searchQuery: String = "") {
                         }
                     }
                 }
+            }
             }
             }
             }

@@ -165,6 +165,8 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current
     val syncing by repo.syncing.collectAsStateWithLifecycle()
+    var pullRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(syncing) { if (!syncing) pullRefreshing = false }
     val snapshot by repo.snapshots.collectAsStateWithLifecycle(initialValue = remember(repo) { repo.cachedSnapshot() })
     val homework = snapshot.homework
     val courses = snapshot.courses
@@ -252,6 +254,8 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
         }
     }
     Box(Modifier.fillMaxSize()) {
+    com.feldman.scholix.ui.components.ScholixPullToRefresh(refreshing = pullRefreshing && syncing,
+        onRefresh = { if (updated > 0L && !syncing && !needsLogin) { pullRefreshing = true; LemidaSyncWorker.refresh(context, manual = true) } }, modifier = Modifier.fillMaxSize()) {
     MotionScaffold(modifier = Modifier.fillMaxSize(), topBar = { if (filesOnly && !com.feldman.scholix.LocalProviderHeaderVisible.current) SettingsTopBar("Files", onBack) }) {
         if (!filesOnly && onBack != null) Item { com.feldman.motion.MotionBackButton(onClick = onBack) }
         if (coursePicker != null && !com.feldman.scholix.LocalProviderHeaderVisible.current) Item { coursePicker() }
@@ -379,6 +383,7 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
         }
         BottomBarSpacer(minMargin = 24.dp)
     }
+}
     // A course file grows in over its list and settles back into it, rather than replacing the page.
     androidx.compose.animation.AnimatedContent(targetState = materialFile, label = "course file",
         transitionSpec = {
@@ -489,6 +494,8 @@ internal fun LemidaHomeworkDetail(item: Homework, repo: LemidaRepository, accoun
     var error by remember(item.id) { mutableStateOf<String?>(null) }
     var requiresSignIn by remember(item.id) { mutableStateOf(false) }
     var retry by remember(item.id) { mutableIntStateOf(0) }
+    var pullRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(loading) { if (!loading) pullRefreshing = false }
     var pdfFile by remember(item.id) { mutableStateOf<java.io.File?>(null) }
     var pdfName by remember(item.id) { mutableStateOf("") }
     var openingPdf by remember(item.id) { mutableStateOf<String?>(null) }
@@ -536,6 +543,8 @@ internal fun LemidaHomeworkDetail(item: Homework, repo: LemidaRepository, accoun
         }
         return
     }
+    com.feldman.scholix.ui.components.ScholixPullToRefresh(refreshing = pullRefreshing,
+        onRefresh = { if (!loading) { pullRefreshing = true; retry++ } }, modifier = Modifier.fillMaxSize()) {
     MotionScaffold(modifier = Modifier.fillMaxSize(), topBar = { SettingsTopBar("Assignment details", onBack = onBack) }) {
         Item { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(item.course, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
@@ -626,5 +635,6 @@ internal fun LemidaHomeworkDetail(item: Homework, repo: LemidaRepository, accoun
             } }
         }
         BottomBarSpacer(minMargin = 24.dp)
+    }
     }
 }

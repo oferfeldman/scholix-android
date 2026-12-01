@@ -86,6 +86,8 @@ fun OpenUCourseSection(platform: OpenAUPlatform, courseKey: String, section: Cou
     var data by remember(repo, courseKey, section) { mutableStateOf(repo.cached(courseKey, cacheKey)) }
     var error by remember(repo, courseKey, section) { mutableStateOf<String?>(null) }
     var loading by remember(repo, courseKey, section) { mutableStateOf(false) }
+    var pullRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(loading) { if (!loading) pullRefreshing = false }
     var retry by remember { mutableIntStateOf(0) }
     var bookConsent by remember { mutableStateOf<JSONObject?>(null) }
     val scope = rememberCoroutineScope()
@@ -106,6 +108,8 @@ fun OpenUCourseSection(platform: OpenAUPlatform, courseKey: String, section: Cou
                 else MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+    com.feldman.scholix.ui.components.ScholixPullToRefresh(refreshing = pullRefreshing,
+        onRefresh = { if (!loading) { pullRefreshing = true; retry++ } }, modifier = Modifier.fillMaxSize()) {
     MotionScaffold(topBar = {
         if (coursePicker != null) Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { coursePicker() }
@@ -201,6 +205,7 @@ fun OpenUCourseSection(platform: OpenAUPlatform, courseKey: String, section: Cou
         }
         BottomBarSpacer(minMargin = 24.dp)
     }
+}
     bookConsent?.let { book -> MotionDialog(onDismissRequest = { bookConsent = null }, title = "Open digital book?",
         text = "${book.optString("title")}\n\nThe book is for personal study only. The file may contain visible and hidden identifying information. Do not distribute or sell it. Accepting sends your consent to OpenU and downloads the book.",
         confirmText = "Accept terms and open", dismissText = "Cancel", onConfirm = {
@@ -246,6 +251,8 @@ internal fun OpenUCourseItemPage(route: OpenUCourseItem, onNavigate: MotionNavig
     var data by remember(repo, route) { mutableStateOf(repo?.cached(route.courseKey, if (route.kind == "unit") "unit:${route.itemId}" else "detail:${route.url}")) }
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
+    var pullRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(loading) { if (!loading) pullRefreshing = false }
     var retry by remember { mutableIntStateOf(0) }
     val uri = LocalUriHandler.current
     LaunchedEffect(repo, route, retry) {
@@ -266,6 +273,8 @@ internal fun OpenUCourseItemPage(route: OpenUCourseItem, onNavigate: MotionNavig
             else -> runCatching { uri.openUri(target) }.onFailure { error = it.message }
         }
     }
+    com.feldman.scholix.ui.components.ScholixPullToRefresh(refreshing = pullRefreshing,
+        onRefresh = { if (!loading) { pullRefreshing = true; retry++ } }, modifier = Modifier.fillMaxSize()) {
     MotionScaffold(topBar = { SettingsTopBar(route.title, onBack, actions = {
         IconButton(onClick = { retry++ }, enabled = !loading) {
             Icon(rememberSymbolPainter(MotionSymbols.ic_refresh), contentDescription = "Refresh")
@@ -328,6 +337,7 @@ internal fun OpenUCourseItemPage(route: OpenUCourseItem, onNavigate: MotionNavig
         }
         BottomBarSpacer(minMargin = 24.dp)
     }
+}
 
 }
 

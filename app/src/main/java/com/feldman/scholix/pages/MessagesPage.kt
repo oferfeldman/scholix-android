@@ -377,7 +377,11 @@ fun MessagesScreen(onNavigate: MotionNavigator, onBack: () -> Unit) {
         vm.refresh()
     }
     LaunchedEffect(selecting) { selected = emptyList() }
+    var pullRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(vm.loading) { if (!vm.loading) pullRefreshing = false }
 
+    com.feldman.scholix.ui.components.ScholixPullToRefresh(refreshing = pullRefreshing,
+        onRefresh = { pullRefreshing = true; vm.refresh() }, modifier = Modifier.fillMaxSize()) {
     MotionScaffold(
         contentWindowInsets = WindowInsets(0)
     ) {
@@ -603,6 +607,7 @@ fun MessagesScreen(onNavigate: MotionNavigator, onBack: () -> Unit) {
                 )
             }
         }
+    }
     }
     if (confirmDelete) MotionDialog(
         onDismissRequest = { confirmDelete = false },

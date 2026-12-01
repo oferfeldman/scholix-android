@@ -44,6 +44,8 @@ fun LockerimPage(searchQuery: String = "", onBack: (() -> Unit)? = null, onConne
     val scope = rememberCoroutineScope()
     var lockers by remember(account?.id) { mutableStateOf(account?.subscriptions?.objects().orEmpty()) }
     var busy by remember { mutableStateOf(false) }
+    var pullRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(busy) { if (!busy) pullRefreshing = false }
     var message by remember(account?.id) { mutableStateOf<String?>(null) }
     var error by remember(account?.id) { mutableStateOf<String?>(null) }
     var reconnect by remember { mutableStateOf(false) }
@@ -114,6 +116,8 @@ fun LockerimPage(searchQuery: String = "", onBack: (() -> Unit)? = null, onConne
             permissionLauncher.launch(permissions)
         }
     }
+    com.feldman.scholix.ui.components.ScholixPullToRefresh(refreshing = pullRefreshing,
+        onRefresh = { account?.let { selected -> if (!busy) { pullRefreshing = true; scope.launch { refresh(selected) } } } }, modifier = Modifier.fillMaxSize()) {
     MotionScaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
@@ -187,5 +191,6 @@ fun LockerimPage(searchQuery: String = "", onBack: (() -> Unit)? = null, onConne
                 }
             }
         }
+    }
     }
 }

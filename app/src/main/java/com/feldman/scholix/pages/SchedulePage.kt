@@ -183,6 +183,9 @@ fun SchedulePage(
     var inbarRelogin by remember { mutableStateOf<InbarPlatform?>(null) }
     var reloginAttempted by remember { mutableStateOf(false) }
     var scheduleReloadTrigger by remember { mutableIntStateOf(0) }
+    // A pull refetches the shown day even when it is saved, keeping its lessons until new ones arrive.
+    var pullRefreshing by remember { mutableStateOf(false) }
+    fun pullRefresh() { pullRefreshing = true; scheduleReloadTrigger++ }
     LaunchedEffect(isActive) {
         if (!isActive) {
             inbarRequestedByUser = false
@@ -222,6 +225,7 @@ fun SchedulePage(
                 }.distinctBy { it.id }
             }
         }
+        pullRefreshing = false
         result.onSuccess { items ->
             webtopCalendarItems = items
             webtopCalendarLoading = false
@@ -287,6 +291,7 @@ fun SchedulePage(
         if (page !in dayNames.indices) return@LaunchedEffect
         if (platform is InbarPlatform && !canAccessInbar) {
             isLoading = false
+            pullRefreshing = false
             errorMessages[page] = "Tap Load Inbar schedule to view your timetable."
             return@LaunchedEffect
         }
@@ -303,7 +308,7 @@ fun SchedulePage(
         val isUpdatedDataPresent = allSchedulesUpdated.containsKey(page)
         val isOriginalDataPresent = allSchedulesOriginal.containsKey(page)
 
-        if (isUpdatedDataPresent && isOriginalDataPresent) {
+        if (isUpdatedDataPresent && isOriginalDataPresent && !pullRefreshing) {
             // Data is already cached and loaded for this page/filter combination.
             // If you want to force a refresh when switching, remove this block.
             // For now, let's keep it to prevent unnecessary fetches.
@@ -434,6 +439,7 @@ fun SchedulePage(
         // This finally block always executes, whether cancelled or not,
         // ensuring the loading state is reset.
         isLoading = inbarRelogin != null || webtopRelogin != null
+        pullRefreshing = false
     }
     }
 
@@ -712,12 +718,15 @@ fun SchedulePage(
                                 style = MaterialTheme.typography.bodyLarge,
                             )
                         }
-                    else -> SchoolCalendarView(
-                        items = webtopCalendarItems,
-                        mode = webtopCalendarMode,
-                        emptyMessage = "No Webtop tests or events published for this school year.",
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    else -> com.feldman.scholix.ui.components.ScholixPullToRefresh(
+                        refreshing = pullRefreshing, onRefresh = ::pullRefresh, modifier = Modifier.fillMaxSize()) {
+                        SchoolCalendarView(
+                            items = webtopCalendarItems,
+                            mode = webtopCalendarMode,
+                            emptyMessage = "No Webtop tests or events published for this school year.",
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
             }
         } else {
@@ -749,6 +758,8 @@ fun SchedulePage(
 
             Spacer(modifier = Modifier.height(12.dp))
 
+            com.feldman.scholix.ui.components.ScholixPullToRefresh(
+                refreshing = pullRefreshing, onRefresh = ::pullRefresh, modifier = Modifier.fillMaxSize()) {
             HorizontalPager(state = pagerState) { page ->
                 val rawItems = when (scheduleMode.value) {
                     ScheduleMode.Updated -> allSchedulesUpdated[page] ?: emptyList()
@@ -852,6 +863,7 @@ fun SchedulePage(
                         }
                     }
                 }
+            }
             }
         }
     }

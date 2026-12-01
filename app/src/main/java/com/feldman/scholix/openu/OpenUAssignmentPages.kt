@@ -172,6 +172,8 @@ internal fun OpenUAssignmentPage(providerId: String, assignmentKey: String, onNa
     var error by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     val uri = LocalUriHandler.current
+    var pullRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(loading) { if (!loading) pullRefreshing = false }
     var openingUpload by remember { mutableStateOf(false) }
     var returningFromSubmission by remember { mutableStateOf(false) }
     val submitAssignment = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -204,6 +206,8 @@ internal fun OpenUAssignmentPage(providerId: String, assignmentKey: String, onNa
         catch (e: Exception) { error = e.message ?: "Could not update this assignment." }
         finally { loading = false }
     }
+    com.feldman.scholix.ui.components.ScholixPullToRefresh(refreshing = pullRefreshing,
+        onRefresh = { if (!loading) { pullRefreshing = true; retry++ } }, modifier = Modifier.fillMaxSize()) {
     MotionScaffold(
         scrollable = false,
         contentPadding = PaddingValues(0.dp),
@@ -379,6 +383,7 @@ internal fun OpenUAssignmentPage(providerId: String, assignmentKey: String, onNa
             }
 
         }
+    }
     }
     }
     }

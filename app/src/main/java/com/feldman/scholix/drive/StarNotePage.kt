@@ -66,6 +66,8 @@ fun StarNotePage(drive:DriveRepository, query:String, modifier:Modifier=Modifier
     var edits by remember { mutableStateOf<StarEdits?>(null) }
     var pageIndex by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
+    var pullRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(busy) { if (!busy) pullRefreshing = false }
     var error by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf("read") }
@@ -278,7 +280,9 @@ fun StarNotePage(drive:DriveRepository, query:String, modifier:Modifier=Modifier
                     }
                 },enabled=!loadingMoreNames&&!busy) {Text("Load more names from Drive")}
             }
-            LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            com.feldman.scholix.ui.components.ScholixPullToRefresh(refreshing = pullRefreshing,
+                onRefresh = { if (!busy) { pullRefreshing = true; refresh() } }, modifier = Modifier.weight(1f)) {
+            LazyColumn(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 if(notes.isEmpty()&&!busy)item {Text("No StarNote notes found. Turn on Google Drive sync in StarNote, then refresh.")}
                 else if(visible.isEmpty()&&!busy)item {
                     Text(if(checkingNames)"Looking for matching note names…" else if(unnamed.isNotEmpty())
@@ -307,6 +311,7 @@ fun StarNotePage(drive:DriveRepository, query:String, modifier:Modifier=Modifier
                         }
                     }
                 }
+            }
             }
         } else {
             val current=edits ?: return@Column

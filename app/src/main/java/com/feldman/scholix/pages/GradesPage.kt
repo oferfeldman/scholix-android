@@ -133,7 +133,8 @@ fun gradeColor(gradeStr: String): Color {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun GradesLoadingIndicator(modifier: Modifier = Modifier, offerWebtopSignIn: Boolean = false) {
+// Loading never offers Sign in: a sign-in that really fails (or the 20 s bound) shows the error with it.
+fun GradesLoadingIndicator(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center
@@ -143,7 +144,6 @@ fun GradesLoadingIndicator(modifier: Modifier = Modifier, offerWebtopSignIn: Boo
                 containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                 indicatorColor = MaterialTheme.colorScheme.onTertiaryContainer
             )
-            if (offerWebtopSignIn) WebtopReconnectButton()
         }
     }
 }
@@ -842,7 +842,7 @@ fun GradesScreen(
     if (courses.isEmpty()) {
         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (!courseLoadFinished || inbarRelogin != null || isLoading) {
-                GradesLoadingIndicator(modifier = Modifier.fillMaxSize(), offerWebtopSignIn = isWebtopScope)
+                GradesLoadingIndicator(modifier = Modifier.fillMaxSize())
             } else if (!canAccessInbar && providersById.values.any { it is InbarPlatform && it.hasSavedLoginDetails() }) {
                 TextButton(onClick = { inbarRequestedByUser = true }) { Text("Load Inbar grades") }
             } else if (errorMessage != null) {
@@ -1341,7 +1341,7 @@ fun GradesScreen(
         }
         }
             if (stillLoading) {
-                GradesLoadingIndicator(modifier = Modifier.fillMaxSize(), offerWebtopSignIn = isWebtopScope)
+                GradesLoadingIndicator(modifier = Modifier.fillMaxSize())
             }
         }
     }

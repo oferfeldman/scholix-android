@@ -31,6 +31,8 @@ fun ClassroomHomeworkPage(provider: GoogleClassroomPlatform, searchQuery: String
     val context = LocalContext.current
     var items by remember(provider.id) { mutableStateOf(provider.cachedHomework()) }
     var loading by remember { mutableStateOf(false) }
+    var pullRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(loading) { if (!loading) pullRefreshing = false }
     var error by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     var selected by rememberSaveable(provider.id) { mutableStateOf<String?>(null) }
@@ -75,6 +77,8 @@ fun ClassroomHomeworkPage(provider: GoogleClassroomPlatform, searchQuery: String
                 "${item.optString("title")} ${item.optString("description")} ${item.optString("courseName")}".contains(it, ignoreCase = true)
             } }
     }
+    com.feldman.scholix.ui.components.ScholixPullToRefresh(refreshing = pullRefreshing,
+        onRefresh = { if (!loading) { pullRefreshing = true; retry++ } }, modifier = Modifier.fillMaxSize()) {
     MotionScaffold(topBar = { if (materialsOnly) SettingsTopBar("Files", onBack) }) {
         if (!materialsOnly && onBack != null) Item { com.feldman.motion.MotionBackButton(onClick = onBack) }
         if (coursePicker != null) Item { coursePicker() }
@@ -107,6 +111,7 @@ fun ClassroomHomeworkPage(provider: GoogleClassroomPlatform, searchQuery: String
             } }
         }
         BottomBarSpacer(minMargin = 24.dp)
+    }
     }
 }
 

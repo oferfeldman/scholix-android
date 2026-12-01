@@ -44,7 +44,13 @@ import org.junit.Assume.assumeTrue
 class CourseNavigationTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun webtopGradesLoadingOffersTheOfficialSignIn() {
+    @Test fun gradesLoadingDoesNotOfferSignIn() {
+        // Sign in appears only once signing in has really failed, not while grades load.
+        compose.setContent { MotionTheme { GradesLoadingIndicator() } }
+        compose.onNodeWithText("Sign in on Webtop").assertDoesNotExist()
+    }
+
+    @Test fun webtopSignInButtonOpensTheOfficialSignIn() {
         var opened: Intent? = null
         compose.setContent {
             MotionTheme {
@@ -53,7 +59,7 @@ class CourseNavigationTest {
                     override fun startActivity(intent: Intent) { opened = intent }
                 }
                 CompositionLocalProvider(LocalContext provides browserContext) {
-                    GradesLoadingIndicator(offerWebtopSignIn = true)
+                    com.feldman.scholix.ui.components.WebtopReconnectButton()
                 }
             }
         }

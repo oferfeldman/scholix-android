@@ -185,6 +185,9 @@ fun AttendancePage(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var webtopRelogin by remember { mutableStateOf<WebtopPlatform?>(null) }
     var reloadTrigger by remember { mutableIntStateOf(0) }
+    // A pull keeps the shown attendance while it reloads, instead of the full-page spinner.
+    var pullRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(isLoading) { if (!isLoading) pullRefreshing = false }
     val scope = rememberCoroutineScope()
 
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -417,7 +420,9 @@ fun AttendancePage(
 
         Spacer(Modifier.height(12.dp))
 
-        if (isLoading) {
+        com.feldman.scholix.ui.components.ScholixPullToRefresh(refreshing = pullRefreshing,
+            onRefresh = { pullRefreshing = true; reloginAttempted = false; reloadTrigger++ }, modifier = Modifier.fillMaxSize()) {
+        if (isLoading && !pullRefreshing) {
             GradesLoadingIndicator(modifier = modifier.fillMaxSize())
         } else if (errorMessage != null) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -564,6 +569,7 @@ fun AttendancePage(
                     }
                 }
             }
+        }
         }
     }
 }
