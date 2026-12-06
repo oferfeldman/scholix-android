@@ -74,6 +74,8 @@ android {
             isShrinkResources = false
             isDebuggable = false
             matchingFallbacks += listOf("release")
+            // The phone's private build installs over its debug one, so it keeps that id.
+            providers.gradleProperty("scholix.applicationIdSuffix").orNull?.let { applicationIdSuffix = it }
         }
         getByName("debug") {
             providers.gradleProperty("scholix.applicationIdSuffix").orNull?.let { applicationIdSuffix = it }
@@ -86,9 +88,10 @@ android {
     buildFeatures {
         compose = true
     }
-    // Explicit opt-in for a privately sideloaded debug build; never added to release.
+    // Explicit opt-in for a privately sideloaded debug or fast build; never added to release.
     if (providers.gradleProperty("scholix.directSms").orNull == "true") {
         sourceSets["debug"].manifest.srcFile("src/directSms/AndroidManifest.xml")
+        sourceSets["fast"].manifest.srcFile("src/directSms/AndroidManifest.xml")
         // Android 17 holds texts containing a one-time code back for three hours from apps that
         // target it, which forced Google's "share this message" sheet on every sign-in. This
         // private build reads the Microsoft code directly with the granted RECEIVE_SMS instead.
