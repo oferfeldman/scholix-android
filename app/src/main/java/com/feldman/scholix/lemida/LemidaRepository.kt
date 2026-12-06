@@ -51,13 +51,15 @@ class LemidaRepository internal constructor(context: Context, preferencesName: S
 
     private fun snapshotOf(values: Map<String, *>): LemidaSnapshot {
         // One atomic preference snapshot; never wait behind a network sync just to show saved data.
-        val homework = LemidaParser.decode(values["homework"] as? String ?: "[]")
-        val courses = (values["courses"] as? String)?.let { LemidaCourse.decode(it) }
-            ?: homework.map { LemidaCourse(it.courseId, it.course) }.distinctBy { it.id }
-        return LemidaSnapshot(homework, courses.sortedBy { it.name }, values["status"] as? String ?: "",
+        // Unchanged lists come from the decode cache, so a page opening or a status line saved during a
+        // sync neither parses the whole saved Lemida data again nor hands Compose new lists to redraw.
+        val homework = decodedHomework.of(values["homework"] as? String ?: "[]")
+        val courses = (values["courses"] as? String)?.let { decodedCourses.of(it) }
+            ?: homework.map { LemidaCourse(it.courseId, it.course) }.distinctBy { it.id }.sortedBy { it.name }
+        return LemidaSnapshot(homework, courses, values["status"] as? String ?: "",
             values["last_sync"] as? Long ?: 0L, values["enabled"] as? Boolean ?: false,
             values["needs_login"] as? Boolean ?: false, loaded = true, account = values["user_id"] as? String ?: "",
-            materials = LemidaMaterial.decode(values["materials"] as? String ?: "[]"))
+            materials = decodedMaterials.of(values["materials"] as? String ?: "[]"))
     }
     fun setUserAgent(value: String) { prefs.edit().putString("user_agent", value).apply() }
     private fun detailKey(item: Homework) = "detail:${prefs.getString("user_id", "")}:${item.id}"
@@ -274,5 +276,22 @@ class LemidaRepository internal constructor(context: Context, preferencesName: S
     companion object {
         private val mutex = Mutex()
         private val syncState = MutableStateFlow(false)
+        private val decodedHomework = LastDecoded(LemidaParser::decode)
+        private val decodedCourses = LastDecoded { raw: String -> LemidaCourse.decode(raw).sortedBy { it.name } }
+        private val decodedMaterials = LastDecoded(LemidaMaterial::decode)
+    }
+}
+
+/**
+ * The last text decoded and what it decoded to. The saved Lemida lists run to hundreds of kilobytes,
+ * and every page that shows them, and every preference saved during a sync, read them again.
+ * The same text gives back the same list.
+ */
+internal class LastDecoded<T>(private val decode: (String) -> T) {
+    @Volatile private var last: Pair<String, T>? = null
+
+    fun of(raw: String): T {
+        last?.let { (text, value) -> if (text === raw || text == raw) return value }
+        return decode(raw).also { last = raw to it }
     }
 }

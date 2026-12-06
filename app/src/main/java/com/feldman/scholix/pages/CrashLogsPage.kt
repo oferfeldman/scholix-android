@@ -211,7 +211,9 @@ private fun CrashReportItem(
             )
         }
 
-        AnimatedVisibility(visible = expanded) {
+        val motionLevel = com.feldman.motion.rememberMotionLevel()
+        AnimatedVisibility(visible = expanded, enter = com.feldman.motion.MotionVisibility.enter(motionLevel),
+            exit = com.feldman.motion.MotionVisibility.exit(motionLevel)) {
             Column(modifier = Modifier.padding(top = 12.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

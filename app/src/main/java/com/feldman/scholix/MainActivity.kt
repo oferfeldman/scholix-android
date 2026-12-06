@@ -845,7 +845,8 @@ fun MainScreen(
 
     CompositionLocalProvider(LocalAppState provides appState, LocalScopeControl provides scopeControl) {
         val showProviderHeader = currentScreen is CourseSection || (courseScope == null && currentScreen in com.feldman.scholix.courses.providerDependentPages)
-        val pickerCourses = providerOptions.flatMap { id ->
+        // Rebuilt only when the courses or accounts change, not on every navigation.
+        val pickerCourses = remember(providerOptions, platforms, courseCatalog, lemidaSnapshot.account) { providerOptions.flatMap { id ->
             val provider = platforms.firstOrNull { it.id == id }
             val catalogId = if (id == "lemida" && lemidaSnapshot.account.isNotBlank()) "lemida:${lemidaSnapshot.account}" else id
             // School-provider grade rows belong to their main page, even when stored as courses.
@@ -856,7 +857,7 @@ fun MainScreen(
             }.ifEmpty { listOf(JSONObject().put("platformId", catalogId).put("providerRoot", true)
                 .put("platformName", provider?.providerLabel() ?: "Lemida")
                 .put("name", provider?.providerLabel() ?: "Lemida")) }
-        }
+        } }
         val narrowedLemida = lemidaCourse?.takeIf { courseScope == null && activeProviderId == "lemida" }
         val pickerIndex = pickerCourses.indexOfFirst { course ->
             if (courseScope != null) courseScope.matches(course)

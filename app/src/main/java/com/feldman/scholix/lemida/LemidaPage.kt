@@ -466,12 +466,19 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
         }
         BottomBarSpacer(minMargin = 24.dp)
     }
-    // A course file grows in over its list and settles back into it, rather than replacing the page.
+    // A course file grows in over its list and settles back into it, rather than replacing the page,
+    // at the Motion level chosen in Appearance (none: it just appears).
+    val motionLevel = com.feldman.motion.rememberMotionLevel()
     androidx.compose.animation.AnimatedContent(targetState = materialFile, label = "course file",
         transitionSpec = {
-            val spring = androidx.compose.animation.core.spring<Float>(dampingRatio = 0.9f, stiffness = 380f)
-            (androidx.compose.animation.fadeIn(spring) + androidx.compose.animation.scaleIn(spring, initialScale = 0.94f)) togetherWith
-                (androidx.compose.animation.fadeOut(spring) + androidx.compose.animation.scaleOut(spring, targetScale = 0.94f))
+            if (motionLevel == com.feldman.motion.MotionLevel.NONE)
+                androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+            else {
+                val spring = androidx.compose.animation.core.spring<Float>(dampingRatio = 0.9f,
+                    stiffness = if (motionLevel == com.feldman.motion.MotionLevel.LOW) 600f else 380f)
+                (androidx.compose.animation.fadeIn(spring) + androidx.compose.animation.scaleIn(spring, initialScale = 0.94f)) togetherWith
+                    (androidx.compose.animation.fadeOut(spring) + androidx.compose.animation.scaleOut(spring, targetScale = 0.94f))
+            }
         }) { file ->
         if (file != null) Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             LemidaPdfScreen(file, materialName, onBack = { materialFile = null })
