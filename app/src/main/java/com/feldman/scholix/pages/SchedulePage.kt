@@ -196,6 +196,13 @@ fun SchedulePage(
     var webtopCalendarItems by remember(platform?.id) { mutableStateOf(emptyList<SchoolCalendarItem>()) }
     var webtopCalendarLoading by remember(platform?.id) { mutableStateOf(false) }
     var webtopCalendarError by remember(platform?.id) { mutableStateOf<String?>(null) }
+    var universityExamItems by remember(platform?.id) { mutableStateOf(emptyList<SchoolCalendarItem>()) }
+    LaunchedEffect(platform?.id, webtopView) {
+        if (platform !is InbarPlatform || webtopView != "Calendar") return@LaunchedEffect
+        universityExamItems = withContext(Dispatchers.IO) {
+            UniversityExamCalendar.load(context).map { it.toCalendarItem() }
+        }
+    }
 
     LaunchedEffect(platform?.id, webtopView, scheduleReloadTrigger) {
         val webtop = platform as? WebtopPlatform ?: return@LaunchedEffect
@@ -581,8 +588,11 @@ fun SchedulePage(
             Spacer(Modifier.height(8.dp))
         }
 
-        val isWebtopCalendar = platform is WebtopPlatform && webtopView == "Calendar"
-        if (platform is WebtopPlatform) {
+        // Webtop reads its tests board; Bar-Ilan (Inbar) shows the exams and quizzes
+        // saved on the device from Shoham, each with its source.
+        val supportsCalendar = platform is WebtopPlatform || platform is InbarPlatform
+        val isWebtopCalendar = supportsCalendar && webtopView == "Calendar"
+        if (supportsCalendar) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -713,9 +723,13 @@ fun SchedulePage(
                             )
                         }
                     else -> SchoolCalendarView(
-                        items = webtopCalendarItems,
+                        items = if (platform is InbarPlatform) universityExamItems else webtopCalendarItems,
                         mode = webtopCalendarMode,
-                        emptyMessage = "No Webtop tests or events published for this school year.",
+                        emptyMessage = if (platform is InbarPlatform) {
+                            "No exams or quizzes on this day."
+                        } else {
+                            "No Webtop tests or events published for this school year."
+                        },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
