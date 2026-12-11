@@ -47,15 +47,20 @@ fun HomePage(onNavigate: MotionNavigator) {
     val visibleCourses = courses.filter { selectedProvider == null || it.optString("platformId") == selectedProvider.id }
     val context = androidx.compose.ui.platform.LocalContext.current
     // Read from what Lemida and the exam calendar already saved; no network.
-    val nextUp by produceState(emptyList<NextUpItem>(), state.courseCatalog) {
+    // Read again each time Home comes back, so a refreshed assignment, a new exam or a new day shows.
+    var resumes by remember { mutableIntStateOf(0) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { resumes++ }
+    val nextUpState by produceState(emptyList<NextUpItem>() to java.time.LocalDateTime.now(), state.courseCatalog, resumes) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val now = java.time.LocalDateTime.now()
             runCatching {
                 val lemida = com.feldman.scholix.lemida.LemidaRepository(context)
                 NextUp.items(lemida.cached().map { it to lemida.cachedDetail(it) },
-                    UniversityExamCalendar.load(context), java.time.LocalDateTime.now())
-            }.getOrDefault(emptyList())
+                    UniversityExamCalendar.load(context), now)
+            }.getOrDefault(emptyList()) to now
         }
     }
+    val (nextUp, nextUpNow) = nextUpState
     MotionScaffold(scrollable = false, topBar = {
         SettingsTopBar("Home", actions = {
             IconButton(onClick = { onNavigate(AppDest.Settings) }) {
@@ -96,7 +101,7 @@ fun HomePage(onNavigate: MotionNavigator) {
                             modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 4.dp))
                     }
                     section(items = nextUp.take(8), key = { it.key }, contentPadding = 0.dp) { item ->
-                        NextUpRow(item) {
+                        NextUpRow(item, nextUpNow) {
                             item.homeworkId?.let { onNavigate(AppDest.LemidaAssignment(it)) } ?: onNavigate(AppDest.Schedule)
                         }
                     }
@@ -139,8 +144,7 @@ private fun HomeCourseRow(course: JSONObject, providers: Map<String, Platform>, 
 }
 
 @Composable
-private fun NextUpRow(item: NextUpItem, onClick: () -> Unit) {
-    val now = remember { java.time.LocalDateTime.now() }
+private fun NextUpRow(item: NextUpItem, now: java.time.LocalDateTime, onClick: () -> Unit) {
     val soon = item.due.isBefore(now.plusDays(2))
     CompositionLocalProvider(LocalLayoutDirection provides if (isRtlText(item.title)) LayoutDirection.Rtl else LayoutDirection.Ltr) {
         Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Open", onClick = onClick)

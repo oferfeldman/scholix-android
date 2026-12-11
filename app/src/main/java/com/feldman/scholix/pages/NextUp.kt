@@ -2,7 +2,6 @@ package com.feldman.scholix.pages
 
 import com.feldman.scholix.lemida.Homework
 import com.feldman.scholix.lemida.HomeworkDetail
-import java.time.Duration
 import java.time.LocalDateTime
 import java.time.LocalTime
 
@@ -27,6 +26,10 @@ internal data class NextUpItem(
 internal object NextUp {
     const val HOMEWORK_DAYS = 14L
     const val EXAM_DAYS = 30L
+    /** How far after its label a date may start ("יום ראשון, " and the like come first). */
+    private const val DATE_REACH = 40
+    /** A timed exam stays listed this long after it starts. */
+    private const val EXAM_HOURS = 3L
 
     private val months = mapOf(
         "ינואר" to 1, "פברואר" to 2, "מרץ" to 3, "מרס" to 3, "אפריל" to 4, "מאי" to 5, "יוני" to 6,
@@ -41,13 +44,23 @@ internal object NextUp {
 
     /** The due date in Moodle's activity-dates text, or null when it has none. */
     fun dueDate(text: String): LocalDateTime? {
-        val label = dueLabel.findAll(text).lastOrNull() ?: return null
-        val m = date.find(text, label.range.last + 1) ?: return null
+        // The last label that has its own date right after it, on the same line: a label without a date
+        // must not borrow one from a later line.
+        return dueLabel.findAll(text).toList().asReversed().firstNotNullOfOrNull { label ->
+            val rest = text.substring(label.range.last + 1).substringBefore('\n').take(DATE_REACH)
+            date.find(rest)?.let(::parse)
+        }
+    }
+
+    private fun parse(m: MatchResult): LocalDateTime? {
         val month = months[m.groupValues[2].lowercase()] ?: return null
         val day = m.groupValues[1].toInt(); val year = m.groupValues[3].toInt()
         var hour = m.groupValues[4].toIntOrNull() ?: 23
         val minute = m.groupValues[5].toIntOrNull() ?: 59
-        when (m.groupValues[6].uppercase()) { "PM" -> if (hour < 12) hour += 12; "AM" -> if (hour == 12) hour = 0 }
+        when (m.groupValues[6].uppercase()) {
+            "PM" -> { if (hour !in 1..12) return null; if (hour < 12) hour += 12 }
+            "AM" -> { if (hour !in 1..12) return null; if (hour == 12) hour = 0 }
+        }
         return runCatching { LocalDateTime.of(year, month, day, hour, minute) }.getOrNull()
     }
 
@@ -62,7 +75,8 @@ internal object NextUp {
             val time = Regex("(\\d{1,2}):(\\d{2})").find(exam.time)
                 ?.let { LocalTime.of(it.groupValues[1].toInt().coerceIn(0, 23), it.groupValues[2].toInt().coerceIn(0, 59)) }
             val at = exam.date.atTime(time ?: LocalTime.of(23, 59))
-            if (exam.date.isBefore(now.toLocalDate()) || exam.date.isAfter(now.toLocalDate().plusDays(EXAM_DAYS))) return@mapNotNull null
+            val over = if (time != null) at.plusHours(EXAM_HOURS).isBefore(now) else exam.date.isBefore(now.toLocalDate())
+            if (over || exam.date.isAfter(now.toLocalDate().plusDays(EXAM_DAYS))) return@mapNotNull null
             val kind = if (exam.kind == "quiz") "quiz" else "exam"
             NextUpItem("exam:${exam.id}", exam.label.ifBlank { if (kind == "quiz") "Quiz" else "Exam" }, exam.courseName,
                 at, kind, dateOnly = time == null)
@@ -72,7 +86,7 @@ internal object NextUp {
 
     /** "Today 23:59", "Tomorrow 09:00", "In 3 days · Sun 14 Dec", for the row's second line. */
     fun whenText(item: NextUpItem, now: LocalDateTime): String {
-        val days = Duration.between(now.toLocalDate().atStartOfDay(), item.due.toLocalDate().atStartOfDay()).toDays()
+        val days = java.time.temporal.ChronoUnit.DAYS.between(now.toLocalDate(), item.due.toLocalDate())
         val clock = if (item.dateOnly) "" else " %02d:%02d".format(item.due.hour, item.due.minute)
         val day = item.due.toLocalDate()
         return when (days) {

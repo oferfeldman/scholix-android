@@ -19,6 +19,21 @@ class NextUpTest {
         assertNull(NextUp.dueDate("נפתח: יום חמישי, 27 נובמבר 2026, 00:00"))
         assertNull(NextUp.dueDate(""))
         assertNull(NextUp.dueDate("Due: Friday"))
+        // A label without its own date does not take one from the next line.
+        assertNull(NextUp.dueDate("Due: to be announced\nOpened: Monday, 1 December 2026, 9:00 AM"))
+        // The last label with a date wins over a later one without.
+        assertEquals(LocalDateTime.of(2026, 12, 14, 23, 59), NextUp.dueDate(
+            "מועד הגשה סופי: יום ראשון, 14 דצמבר 2026, 23:59\nנסגר: טרם נקבע"))
+        // No such 12-hour time.
+        assertNull(NextUp.dueDate("Due: Sunday, 20 December 2026, 15:00 PM"))
+    }
+
+    @Test fun aTimedExamLeavesTheListAfterItIsOver() {
+        val exam = UniversityExam("q1", LocalDate.of(2026, 12, 11), "88132", "Calculus", "quiz", "בוחן", time = "09:00")
+        assertEquals(1, NextUp.items(emptyList(), listOf(exam), LocalDateTime.of(2026, 12, 11, 11, 0)).size)
+        assertEquals(0, NextUp.items(emptyList(), listOf(exam), LocalDateTime.of(2026, 12, 11, 13, 0)).size)
+        val untimed = exam.copy(time = "")
+        assertEquals(1, NextUp.items(emptyList(), listOf(untimed), LocalDateTime.of(2026, 12, 11, 20, 0)).size)
     }
 
     @Test fun ordersSoonHomeworkAndExamsAndDropsPastOrFarOnes() {
