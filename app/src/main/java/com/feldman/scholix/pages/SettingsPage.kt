@@ -1674,6 +1674,7 @@ fun SettingsPage(
     modifier: Modifier = Modifier
 ) {
     val useDark = isMotionDarkTheme()
+    val backupContext = androidx.compose.ui.platform.LocalContext.current
 
     MotionScaffold(
         modifier = modifier.fillMaxSize(),
@@ -1696,6 +1697,13 @@ fun SettingsPage(
                 iconStyle = MotionSectionDefaults.iconStyle(containerColor = SettingsCategoryColor.NAVIGATION.container(useDark), contentColor = SettingsCategoryColor.NAVIGATION.content(useDark)),
                 onClick = onOpenNavigation,
                 paneDestination = AppDest.NavigationSettings
+            )
+            PageItem(
+                title = "Notes backup",
+                description = "Copy Feldman Documents notes to Google Drive",
+                icon = com.feldman.motion.rememberSymbolPainter("cloud_upload"),
+                iconStyle = MotionSectionDefaults.iconStyle(containerColor = SettingsCategoryColor.PORTIONS.container(useDark), contentColor = SettingsCategoryColor.PORTIONS.content(useDark)),
+                onClick = { backupContext.startActivity(android.content.Intent(backupContext, com.feldman.scholix.drive.DocumentsBackupActivity::class.java)) },
             )
             PageItem(
                 title = stringResource(R.string.crash_logs),

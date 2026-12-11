@@ -15,9 +15,13 @@
          Without it Scholix falls back to Android's one-message SMS User Consent UI. -->
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
 
+    <!-- Read Feldman Documents' notes for the Google Drive backup (granted only to the same signing key). -->
+    <uses-permission android:name="com.feldman.documents.permission.NOTES_BACKUP" />
+
     <queries>
         <package android:name="com.seamless" />
         <intent><action android:name="com.feldman.documents.action.STUDY" /></intent>
+        <intent><action android:name="com.feldman.documents.action.NOTES_BACKUP" /></intent>
     </queries>
 
     <application
@@ -48,6 +52,13 @@
         <!-- Keeps a half-filled page, such as a Lemida upload form, across rotation. -->
         <activity android:name=".browser.ScholixBrowserActivity" android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
+        <activity android:name=".drive.DocumentsBackupActivity" android:exported="true"
+            android:label="Notes backup">
+            <intent-filter>
+                <action android:name="com.feldman.scholix.action.NOTES_BACKUP" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
         <activity android:name=".openu.OpenUDraftActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

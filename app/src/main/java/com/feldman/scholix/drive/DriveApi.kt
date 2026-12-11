@@ -15,7 +15,12 @@ import okhttp3.Request
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.MultipartBody
+import org.json.JSONArray
 import org.json.JSONObject
+import okhttp3.RequestBody
+import okio.BufferedSink
+import java.io.InputStream
+import java.security.MessageDigest
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -136,6 +141,76 @@ class DriveApi(private val client: OkHttpClient = OkHttpClient.Builder()
             DriveItem.parse(JSONObject(it.body.string()))
         }
     }
+
+    /** Finds a folder this app created under [parent] (drive.file only sees its own files), or creates it. */
+    suspend fun folder(token: String, name: String, parent: String = "root"): String = withContext(Dispatchers.IO) {
+        require(Regex("[A-Za-z0-9_-]+").matches(parent)) { "Invalid Drive folder ID" }
+        val escaped = name.replace("\\", "\\\\").replace("'", "\\'")
+        val url = base.newBuilder().addPathSegment("files")
+            .addQueryParameter("q", "name = '$escaped' and '$parent' in parents and mimeType = '${DriveItem.FOLDER}' and trashed = false")
+            .addQueryParameter("fields", "files(id)").addQueryParameter("pageSize", "10").build()
+        val found = json(url, token).getJSONArray("files")
+        if (found.length() > 0) return@withContext found.getJSONObject(0).getString("id")
+        create(token, JSONObject().put("name", name).put("mimeType", DriveItem.FOLDER)
+            .put("parents", JSONArray().put(parent))).id
+    }
+
+    data class Uploaded(val id: String, val md5: String, val size: Long, val localMd5: String)
+
+    /**
+     * Uploads one file with Drive's resumable protocol. With [existingId] the content of that file is
+     * replaced, and Drive keeps the earlier content as a revision; otherwise a new file is created in
+     * [parent]. [open] is read once per attempt and must yield exactly [size] bytes.
+     */
+    suspend fun upload(token: String, existingId: String?, name: String, parent: String,
+                       properties: Map<String, String>, size: Long, open: () -> InputStream): Uploaded =
+        withContext(Dispatchers.IO) {
+            val ids = Regex("[A-Za-z0-9_-]+")
+            require(ids.matches(parent)) { "Invalid Drive folder ID" }
+            val url = base.newBuilder().encodedPath(base.encodedPath.replace("/drive/v3/", "/upload/drive/v3/") + "files")
+                .apply { if (existingId != null) { require(ids.matches(existingId)); addPathSegment(existingId) } }
+                .addQueryParameter("uploadType", "resumable")
+                .addQueryParameter("fields", "id,md5Checksum,size").build()
+            val metadata = JSONObject().put("appProperties", JSONObject(properties))
+            if (existingId == null) metadata.put("name", name).put("parents", JSONArray().put(parent))
+            val start = Request.Builder().url(url).header("Authorization", "Bearer $token")
+                .header("X-Upload-Content-Type", "application/octet-stream")
+                .header("X-Upload-Content-Length", size.toString())
+                .method(if (existingId == null) "POST" else "PATCH",
+                    metadata.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+            val session = response(start) {
+                if (!it.isSuccessful) throw DriveHttpError(it.code)
+                it.header("Location") ?: throw IOException("Google Drive did not start the upload.")
+            }.toHttpUrl()
+            if (!session.isHttps || session.host != url.host) throw IOException("Unexpected upload address.")
+            var localMd5 = ""
+            val body = object : RequestBody() {
+                override fun contentType() = "application/octet-stream".toMediaType()
+                override fun contentLength() = size
+                override fun writeTo(sink: BufferedSink) {
+                    val digest = MessageDigest.getInstance("MD5")
+                    var total = 0L
+                    open().use { input ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            total += n
+                            if (total > size) throw IOException("The file grew while it was uploading.")
+                            digest.update(buffer, 0, n)
+                            sink.write(buffer, 0, n)
+                        }
+                    }
+                    if (total != size) throw IOException("The file changed while it was uploading.")
+                    localMd5 = digest.digest().joinToString("") { "%02x".format(it) }
+                }
+            }
+            response(Request.Builder().url(session).header("Authorization", "Bearer $token").put(body).build()) {
+                if (!it.isSuccessful) throw DriveHttpError(it.code)
+                val j = JSONObject(it.body.string())
+                Uploaded(j.getString("id"), j.optString("md5Checksum"), j.optString("size").toLongOrNull() ?: -1, localMd5)
+            }
+        }
 
     suspend fun download(token: String, item: DriveItem, destination: File, maxBytes: Long = 100L * 1024 * 1024) =
         withContext(Dispatchers.IO) {
