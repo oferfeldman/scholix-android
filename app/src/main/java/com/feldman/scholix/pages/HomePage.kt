@@ -45,6 +45,17 @@ fun HomePage(onNavigate: MotionNavigator) {
     val providerIndex = providerOptions.indexOf(selectedProviderId).coerceAtLeast(0)
     val selectedProvider = providers[providerOptions[providerIndex]]
     val visibleCourses = courses.filter { selectedProvider == null || it.optString("platformId") == selectedProvider.id }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    // Read from what Lemida and the exam calendar already saved; no network.
+    val nextUp by produceState(emptyList<NextUpItem>(), state.courseCatalog) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val lemida = com.feldman.scholix.lemida.LemidaRepository(context)
+                NextUp.items(lemida.cached().map { it to lemida.cachedDetail(it) },
+                    UniversityExamCalendar.load(context), java.time.LocalDateTime.now())
+            }.getOrDefault(emptyList())
+        }
+    }
     MotionScaffold(scrollable = false, topBar = {
         SettingsTopBar("Home", actions = {
             IconButton(onClick = { onNavigate(AppDest.Settings) }) {
@@ -79,6 +90,21 @@ fun HomePage(onNavigate: MotionNavigator) {
         }
         Item {
             MotionLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                if (selectedProvider == null && nextUp.isNotEmpty()) {
+                    item(key = "next-up-title") {
+                        Text("Next up", style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 4.dp))
+                    }
+                    section(items = nextUp.take(8), key = { it.key }, contentPadding = 0.dp) { item ->
+                        NextUpRow(item) {
+                            item.homeworkId?.let { onNavigate(AppDest.LemidaAssignment(it)) } ?: onNavigate(AppDest.Schedule)
+                        }
+                    }
+                    item(key = "next-up-courses") {
+                        Text("Courses", style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp))
+                    }
+                }
                 if (courses.isEmpty() && selectedProvider == null) item {
                     Text("No saved courses yet. Connect or refresh your course provider in Assignments.")
                     MotionButton(text = "Connect a provider", onClick = { onNavigate(AppDest.Platforms) })
@@ -107,6 +133,29 @@ private fun HomeCourseRow(course: JSONObject, providers: Map<String, Platform>, 
                     course.optString("term"), course.optString("status")).filter { it.isNotBlank() }
                 if (metadata.isNotEmpty()) Text(metadata.joinToString(" \u00b7 "),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun NextUpRow(item: NextUpItem, onClick: () -> Unit) {
+    val now = remember { java.time.LocalDateTime.now() }
+    val soon = item.due.isBefore(now.plusDays(2))
+    CompositionLocalProvider(LocalLayoutDirection provides if (isRtlText(item.title)) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+        Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Open", onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            SubjectIcon(subject = item.course.ifBlank { item.title }, assignment = if (item.kind == "homework") "assignment" else "exam",
+                size = 40.dp, iconSize = 22.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val kind = when (item.kind) { "homework" -> "Due"; "quiz" -> "Quiz"; else -> "Exam" }
+                Text(listOf("$kind ${NextUp.whenText(item, now).replaceFirstChar { it.lowercase() }}", item.course)
+                    .filter { it.isNotBlank() }.joinToString(" · "),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (soon) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
