@@ -187,6 +187,7 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
     val exportHomework = rememberHomeworkExportAction()
     var materialFile by remember { mutableStateOf<java.io.File?>(null) }
     var materialName by remember { mutableStateOf("") }
+    var openMaterialItem by remember { mutableStateOf<LemidaMaterial?>(null) }
     var openingMaterial by remember { mutableStateOf<String?>(null) }
     var materialError by remember { mutableStateOf<String?>(null) }
     val materialScope = rememberCoroutineScope()
@@ -202,7 +203,7 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
         if (openingMaterial != null) return
         materialScope.launch {
             openingMaterial = material.id; materialError = null
-            try { materialFile = repo.openMaterial(material); materialName = material.title }
+            try { materialFile = repo.openMaterial(material); materialName = material.title; openMaterialItem = material }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: LemidaSessionExpired) { materialError = e.message ?: "Sign in to Lemida again to open this file." }
             // Slides and documents aren't PDFs; Lemida's own page offers them.
@@ -481,7 +482,7 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
             }
         }) { file ->
         if (file != null) Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            LemidaPdfScreen(file, materialName, onBack = { materialFile = null })
+            LemidaPdfScreen(file, materialName, openMaterialItem, snapshot.account, onBack = { materialFile = null })
         }
     }
     }

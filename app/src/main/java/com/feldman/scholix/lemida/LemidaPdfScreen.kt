@@ -20,16 +20,21 @@ import androidx.compose.ui.unit.dp
 import com.feldman.scholix.ui.components.SettingsTopBar
 import kotlinx.coroutines.launch
 
-/** A downloaded Lemida PDF, readable in Scholix and savable to Downloads/Scholix. */
+/**
+ * A downloaded Lemida PDF, readable in Scholix, savable to Downloads/Scholix, and sent to Feldman
+ * Documents to write on during the lecture.
+ */
 @Composable
-internal fun LemidaPdfScreen(file: java.io.File, name: String, onBack: () -> Unit) {
+internal fun LemidaPdfScreen(file: java.io.File, name: String, material: LemidaMaterial?, account: String, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val messages = remember(file) { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var saving by remember(file) { mutableStateOf(false) }
+    val write = rememberLectureNotesAction(file, material, account) { scope.launch { messages.showSnackbar(it) } }
     Scaffold(snackbarHost = { SnackbarHost(messages) }, topBar = {
         SettingsTopBar(name, onBack = onBack, actions = {
+            write?.let { TextButton(onClick = it.run) { Text(it.label) } }
             TextButton(enabled = !saving, onClick = {
                 scope.launch {
                     saving = true

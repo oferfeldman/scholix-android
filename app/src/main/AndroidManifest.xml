@@ -22,6 +22,7 @@
         <package android:name="com.seamless" />
         <intent><action android:name="com.feldman.documents.action.STUDY" /></intent>
         <intent><action android:name="com.feldman.documents.action.NOTES_BACKUP" /></intent>
+        <intent><action android:name="com.feldman.documents.action.LECTURE_NOTES" /></intent>
     </queries>
 
     <application
