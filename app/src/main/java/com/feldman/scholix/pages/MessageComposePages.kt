@@ -132,21 +132,26 @@ fun MessagePeoplePage(composer: AppDest.ComposeMessage, onBack: () -> Unit) {
     val permissions = directory?.optJSONArray("permissionsList")
     val canTeachers = permissions?.toString()?.contains("teachers") == true
     val canAdvanced = permissions?.toString()?.contains("advancedSearch") == true
+    val classes = remember(directory) { directory?.optJSONArray("classes")?.objects().orEmpty().filter { it.text("itemId").isNotEmpty() } }
+    val classLabels = remember(classes) { classes.map(WebtopMailbox::classLabel) }
+    val modes = listOfNotNull("Search", "Teachers".takeIf { canTeachers }, "Classes".takeIf { classes.isNotEmpty() })
     var mode by rememberSaveable { mutableStateOf("Search") }
     var query by rememberSaveable { mutableStateOf("") }
     var advanced by rememberSaveable { mutableStateOf(false) }
     var view by rememberSaveable { mutableStateOf("professionTeachers") }
+    var classIndex by rememberSaveable { mutableStateOf(0) }
     var results by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val views = linkedMapOf("professionTeachers" to "My teachers", "homeroomteachers" to "Homeroom teachers", "coordinators" to "Coordinators",
         "proCoordinators" to "Subject coordinators", "studentCounselors" to "Counselors", "studentPrinicipals" to "Principals", "studentSubPrinicipals" to "Deputy principals")
-    LaunchedEffect(mode, query, advanced, view) {
+    LaunchedEffect(mode, if (mode == "Search") query else "", advanced, view, classIndex) {
         loading = true; error = null
         try {
             if (mode == "Search" && query.length >= 2) delay(300)
             results = withContext(Dispatchers.IO) {
                 if (mode == "Teachers") vm.mailbox(composer.providerId).teachers(view)
+                else if (mode == "Classes") classes.getOrNull(classIndex)?.let { vm.mailbox(composer.providerId).pupilsInClass(it.text("itemId")) }.orEmpty()
                 else vm.mailbox(composer.providerId).searchPeople(query, advanced)
             }.flatMap { person -> listOf(person) + person.optJSONArray("relatedContactsDto")?.objects().orEmpty() }
                 .filter { it.text("itemId").isNotEmpty() }.distinctBy(::recipientKey)
@@ -167,13 +172,15 @@ fun MessagePeoplePage(composer: AppDest.ComposeMessage, onBack: () -> Unit) {
         Item(modifier = Modifier.padding(vertical = 12.dp)) { Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Text("${draft.recipients.size} selected", modifier = Modifier.weight(1f)); MailIconAction(MotionSymbols.ic_check, "Done", onClick = onBack)
         } }
-        if (canTeachers) Item { ChipPicker(options = listOf("Search", "Teachers"), selected = mode, onSelectedChange = { mode = it }, label = "Directory") }
+        if (modes.size > 1) Item { ChipPicker(options = modes, selected = mode, onSelectedChange = { mode = it }, label = "Directory") }
         if (mode == "Teachers") Item(modifier = Modifier.padding(top = 8.dp)) { ChipPicker(options = views.values.toList(), selected = views.getValue(view), onSelectedChange = { label -> view = views.entries.first { it.value == label }.key }, label = "Teachers") }
-        Item(modifier = Modifier.padding(vertical = 12.dp)) { OutlinedTextField(query, { query = it }, label = { Text(if (mode == "Teachers") "Filter teachers" else "Search people") }, singleLine = true, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) }
+        if (mode == "Classes") Item(modifier = Modifier.padding(top = 8.dp)) { ChipPicker(options = classLabels, selected = classLabels.getOrElse(classIndex) { classLabels.first() }, onSelectedChange = { classIndex = classLabels.indexOf(it).coerceAtLeast(0) }, label = "Class") }
+        Item(modifier = Modifier.padding(vertical = 12.dp)) { OutlinedTextField(query, { query = it }, label = { Text(when (mode) { "Teachers" -> "Filter teachers"; "Classes" -> "Filter students"; else -> "Search people" }) }, singleLine = true, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) }
         if (canAdvanced && mode == "Search") Section { SwitchItem(title = "Advanced search", checked = advanced, onCheckedChange = { advanced = it }) }
         if (loading) Item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         if (error != null) Item { Text(error!!, color = MaterialTheme.colorScheme.error) }
-        val visible = if (mode == "Teachers") results.filter { recipientName(it).contains(query, ignoreCase = true) || it.text("subject").contains(query, ignoreCase = true) } else results
+        val visible = if (mode != "Search") results.filter { recipientName(it).contains(query, ignoreCase = true) || it.text("subject").contains(query, ignoreCase = true) } else results
+        if (mode == "Classes" && visible.isNotEmpty()) Item { Text("${visible.size} students") }
         if (visible.isNotEmpty()) {
             Item { MailAction("Select all results") {
                 val current = vm.draft(composer.draftKey) ?: return@MailAction

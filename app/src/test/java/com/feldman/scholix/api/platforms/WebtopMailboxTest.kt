@@ -87,4 +87,18 @@ class WebtopMailboxTest {
         assertTrue(html.contains("dir=\"rtl\"")); assertTrue(html.contains("font-size:20px"))
         for (unsafe in listOf("<script", "onerror", "javascript:", "url(")) assertFalse(unsafe, html.contains(unsafe))
     }
+    @Test fun classStudentsComeFromGetPupilsInClassAsPupilRecipients() {
+        var body = ""
+        val client = WebtopMailbox({ "session=fixture" }, { error("Unexpected refresh") }, transport {
+            assertTrue(it.url.toString().endsWith("recipients/GetPupilsInClass"))
+            body = Buffer().also { b -> it.body!!.writeTo(b) }.readUtf8()
+            200 to """{"status":true,"data":[{"itemId":"p2","private_name":"נועה","family_name":"לוי"},{"itemId":"p1","private_name":"דן","family_name":"כהן"}]}"""
+        })
+        val pupils = client.pupilsInClass("grade-11")
+        assertEquals("grade-11", JSONObject(body).getString("id"))
+        assertEquals(listOf("p1", "p2"), pupils.map { it.text("itemId") })
+        assertEquals("Pupil", pupils[0].text("mailType")); assertEquals("דן", pupils[0].text("firstName"))
+        assertEquals("Whole grade י״א", WebtopMailbox.classLabel(JSONObject("""{"itemId":"g","class_Code":11,"class_Num":null}""")))
+        assertEquals("Class י״א 3", WebtopMailbox.classLabel(JSONObject("""{"itemId":"c","class_Code":11,"class_Num":3}""")))
+    }
 }

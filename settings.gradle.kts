@@ -28,8 +28,10 @@ dependencyResolutionManagement {
 rootProject.name = "scholix"
 include(":app")
 include(":seamless-link", ":seamless-link-core")
-project(":seamless-link").projectDir = file("../seamless-link/android")
-project(":seamless-link-core").projectDir = file("../seamless-link/core")
+// Seamless Link moved into the Seamless repo; accept either checkout.
+val seamlessLinkDir = listOf("../Seamless/link", "../seamless-link").map(::file).firstOrNull { it.resolve("core").isDirectory } ?: file("../Seamless/link")
+project(":seamless-link").projectDir = seamlessLinkDir.resolve("android")
+project(":seamless-link-core").projectDir = seamlessLinkDir.resolve("core")
 // TEMP-VERIFY (will revert)
 // providers.gradleProperty("scholix.motionSource").orNull?.let { source ->
 //     includeBuild(source) {

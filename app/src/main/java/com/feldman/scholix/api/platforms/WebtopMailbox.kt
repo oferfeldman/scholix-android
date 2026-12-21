@@ -153,6 +153,16 @@ class WebtopMailbox(
         return (post("messageBox/RecipientsAutoComplete", payload) as? JSONArray)?.objects().orEmpty()
     }
 
+    /** The students of one class, or of a whole grade when [classId] is a grade entry of `classes`. */
+    fun pupilsInClass(classId: String): List<JSONObject> {
+        val today = LocalDate.now()
+        val year = today.year + if (today.monthValue >= 9) 1 else 0
+        return (post("recipients/GetPupilsInClass", jsonObject("id" to classId, "param1" to year.toString())) as? JSONArray)?.objects().orEmpty().map {
+            jsonObject("mailType" to "Pupil", "type" to "Pupil", "itemId" to it.text("itemId"),
+                "firstName" to it.text("private_name"), "lastName" to it.text("family_name"), "contextOrigin" to it.text("contextOrigin"))
+        }.sortedWith(compareBy({ it.text("lastName") }, { it.text("firstName") }))
+    }
+
     fun teachers(view: String = "professionTeachers"): List<JSONObject> =
         (post("messageBox/changeTeachersView", jsonObject("TeacherView" to view, "ClassCode" to 0, "ClassNum" to 0, "studentId" to "0")) as? JSONArray)?.objects().orEmpty().map {
             jsonObject("mailType" to "Teacher", "type" to "Teacher", "itemId" to it.text("itemId"),
@@ -242,6 +252,19 @@ class WebtopMailbox(
 
     companion object {
         const val API = "https://webtopserver.smartschool.co.il/server/api/"
+        private val GRADES = listOf("א", "ב", "ג", "ד", "ה", "ו", "ז", "ח", "ט", "י", "י״א", "י״ב", "י״ג", "י״ד")
+
+        /** Names a `recipientsListData.classes` entry the way Webtop does: a whole grade has no class number. */
+        internal fun classLabel(entry: JSONObject): String {
+            val title = entry.text("title")
+            val code = entry.optInt("class_Code", -1)
+            val grade = when (code) { 0, 33 -> "גן"; in 1..14 -> GRADES[code - 1]; else -> code.toString() }
+            return when {
+                entry.isNull("class_Num") -> "Whole grade ${title.ifBlank { grade }}"
+                entry.optInt("class_Num") == 255 -> "Instructor class ${title.ifBlank { grade }}"
+                else -> "Class ${title.ifBlank { "$grade ${entry.optInt("class_Num")}" }}"
+            }
+        }
         private val JSON = "application/json; charset=utf-8".toMediaType()
 
         internal fun composeBody(draft: MailDraft, attachmentBody: (MailAttachment) -> RequestBody, savingDraft: Boolean = false): MultipartBody {
