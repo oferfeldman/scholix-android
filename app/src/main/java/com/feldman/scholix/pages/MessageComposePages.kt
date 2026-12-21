@@ -127,6 +127,7 @@ fun MessageComposePage(destination: AppDest.ComposeMessage, onNavigate: MotionNa
 @Composable
 fun MessagePeoplePage(composer: AppDest.ComposeMessage, onBack: () -> Unit) {
     val vm = requireNotNull(LocalAppState.current.messagesViewModel)
+    val context = LocalContext.current
     val draft = vm.draft(composer.draftKey) ?: return
     val directory = vm.directories[composer.providerId]
     val permissions = directory?.optJSONArray("permissionsList")
@@ -180,7 +181,13 @@ fun MessagePeoplePage(composer: AppDest.ComposeMessage, onBack: () -> Unit) {
         if (loading) Item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         if (error != null) Item { Text(error!!, color = MaterialTheme.colorScheme.error) }
         val visible = if (mode != "Search") results.filter { recipientName(it).contains(query, ignoreCase = true) || it.text("subject").contains(query, ignoreCase = true) } else results
-        if (mode == "Classes" && visible.isNotEmpty()) Item { Text("${visible.size} students") }
+        if (mode == "Classes" && visible.isNotEmpty()) Item { Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text("${visible.size} students", modifier = Modifier.weight(1f))
+            MailAction("Export image") {
+                val title = classLabels.getOrElse(classIndex) { "" }.replace("Whole grade ", "שכבה ").replace("Class ", "כיתה ")
+                runCatching { shareClassListImage(context, title, visible.map(::recipientName)) }.onFailure { error = it.message }
+            }
+        } }
         if (visible.isNotEmpty()) {
             Item { MailAction("Select all results") {
                 val current = vm.draft(composer.draftKey) ?: return@MailAction

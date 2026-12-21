@@ -4,6 +4,7 @@
     <cache-path name="grades_widget" path="grades-widget/" />
     <cache-path name="drive_offline_share" path="drive-share/" />
     <cache-path name="message_attachments" path="message_attachments/" />
+    <cache-path name="class_lists" path="class-lists/" />
     <!-- Allow access to both private and public downloads -->
     <external-path
         name="external_files"
