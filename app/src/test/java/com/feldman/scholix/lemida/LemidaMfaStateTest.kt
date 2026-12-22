@@ -104,4 +104,23 @@ class LemidaMfaStateTest {
         chosen.undoAlternative()
         assertFalse("nothing is returned once SMS is chosen", chosen.prepareAlternative())
     }
+
+    @Test fun aForwardedCodeThatBeatsThePageIsKeptForTheCodeField() {
+        val text = "Use 482913 as Microsoft account verification code"
+        val state = LemidaMfaState()
+        state.acceptForwarded(text, "Microsoft", 1_000)
+        org.junit.Assert.assertNull(state.pendingCode(1_500)) // no challenge yet
+        state.observeOtp(3_000)
+        org.junit.Assert.assertEquals("482913", state.pendingCode(3_100))
+
+        val late = LemidaMfaState()
+        late.acceptForwarded(text, "Microsoft", 1_000)
+        late.observeOtp(90_000)
+        org.junit.Assert.assertNull(late.pendingCode(90_100)) // probably from another sign-in
+
+        val other = LemidaMfaState()
+        other.acceptForwarded("Your verification code is 482913", "Some shop", 1_000)
+        other.observeOtp(1_100)
+        org.junit.Assert.assertNull(other.pendingCode(1_200))
+    }
 }

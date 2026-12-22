@@ -89,7 +89,7 @@ class LemidaLoginActivity : ComponentActivity() {
     // A Microsoft text forwarded from the user's phone by Seamless passes the same checks as an SMS here.
     private val forwardedSms by lazy {
         ForwardedSmsWatcher(this) { sms ->
-            if (currentChallenge()) mfa.acceptCode(sms.body, sms.sender, SystemClock.elapsedRealtime())
+            mfa.acceptForwarded(sms.body, sms.sender, SystemClock.elapsedRealtime())
         }
     }
     private fun showPageFailure(message: String) {
@@ -413,6 +413,12 @@ class LemidaLoginActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         forwardedSms.check()
+    }
+
+    // In onResume the window usually has no focus yet, and the clipboard then reads as empty.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) forwardedSms.check()
     }
 
     override fun onDestroy() {

@@ -26,8 +26,21 @@ class ForwardedSmsTest {
     }
 
     @Test fun onlyTextsForwardedAfterTheRequestAreDeliveredOnce() {
-        assertFalse(ForwardedSmsWatcher.fresh(receivedAt = 900, since = 1_000, lastDelivered = 0))
-        assertTrue(ForwardedSmsWatcher.fresh(receivedAt = 1_200, since = 1_000, lastDelivered = 0))
-        assertFalse(ForwardedSmsWatcher.fresh(receivedAt = 1_200, since = 1_000, lastDelivered = 1_200))
+        fun text(code: String, at: Long) = ForwardedSmsClip.from("Use $code as Microsoft verification code", "Microsoft", code, at)!!
+        val delivered = DeliveredCodes()
+        assertFalse(delivered.accept(text("482913", 900), since = 1_000))
+        assertTrue(delivered.accept(text("482913", 1_200), since = 1_000))
+        // The same text again: directly from Seamless and then through the clipboard.
+        assertFalse(delivered.accept(text("482913", 1_350), since = 1_000))
+        assertTrue(delivered.accept(text("771204", 1_400), since = 1_000))
+    }
+
+    @Test fun clipboardTimeIsConvertedToTheSignInsClock() {
+        val wall = 1_790_000_000_000L
+        assertEquals(80_000L, ForwardedSmsClip.receivedAt(wall - 20_000, wall, 100_000))
+        assertEquals(100_000L, ForwardedSmsClip.receivedAt(wall + 5, wall, 100_000)) // clock moved back
+        // A code left from before the sign-in is not taken for the new one.
+        assertFalse(DeliveredCodes().accept(ForwardedSmsClip.from("Microsoft code 482913", "Microsoft", "482913",
+            ForwardedSmsClip.receivedAt(wall - 20_000, wall, 100_000))!!, since = 90_000))
     }
 }

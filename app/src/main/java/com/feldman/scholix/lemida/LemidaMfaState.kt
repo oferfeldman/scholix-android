@@ -13,6 +13,7 @@ internal class LemidaMfaState {
         private set
     private var started: Long? = null
     private var pending: String? = null
+    private var early: Pair<String, Long>? = null
     val hasPending get() = pending != null
 
     fun prepareAlternative(): Boolean {
@@ -54,7 +55,21 @@ internal class LemidaMfaState {
         return true
     }
 
+    /**
+     * As [acceptCode] for a text forwarded from the phone, but one that arrives before the code field
+     * was seen (a slow page, or SMS chosen by hand) is kept for it instead of being lost.
+     */
+    fun acceptForwarded(body: String, sender: String, now: Long) {
+        if (submitted || acceptCode(body, sender, now)) return
+        LemidaSms.code(body, sender)?.let { early = it to now }
+    }
+
     fun pendingCode(now: Long): String? {
+        val waiting = early
+        if (waiting != null && active(now)) {
+            early = null
+            if (pending == null && now - waiting.second <= EARLY_CODE_MILLIS) pending = waiting.first
+        }
         if (!active(now)) pending = null
         return pending
     }
@@ -66,7 +81,10 @@ internal class LemidaMfaState {
         return code
     }
 
-    fun discardCode() { pending = null }
+    fun discardCode() { pending = null; early = null }
 
-    companion object { const val MAX_ALTERNATIVE_STEPS = 2 }
+    companion object {
+        const val MAX_ALTERNATIVE_STEPS = 2
+        private const val EARLY_CODE_MILLIS = 60_000L
+    }
 }

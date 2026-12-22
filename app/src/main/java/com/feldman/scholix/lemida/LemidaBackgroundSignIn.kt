@@ -13,6 +13,7 @@ import android.os.SystemClock
 import android.provider.Telephony
 import android.webkit.WebView
 import androidx.core.content.ContextCompat
+import com.feldman.scholix.sms.ForwardedSmsWatcher
 
 /** An owned, invisible WebView can recover a remembered account without an Activity. */
 internal class LemidaBackgroundSignIn(
@@ -32,10 +33,13 @@ internal class LemidaBackgroundSignIn(
     // Without a readable text (no SMS permission, or Android 17 withholding codes), never send
     // one automatically: the user would get a code nothing can fill in.
     private val receivesSms = receivesSms(context)
+    // A tablet has no texts of its own; Seamless can hand over the phone's, also in the background.
+    private val forwarded = ForwardedSmsWatcher(context) { acceptSms(it.body, it.sender) }.takeIf { ForwardedSmsWatcher.direct(context) }
+    private val canReceive = receivesSms || forwarded != null
     private val mfaPoll = LemidaMfaPoll(mfa, { SystemClock.elapsedRealtime() }, { active() && ready() }, { view.url },
         { active() }, { script, callback -> view.evaluateJavascript(script, callback) },
         { callback -> handler.postDelayed({ callback() }, 5_000) }, {},
-        requestSms = { (receivesSms && reserveSms()).also { if (!it) manual() } })
+        requestSms = { (canReceive && reserveSms()).also { if (!it) manual() } })
     private val credentialPoll = LemidaCredentialPoll(
         { credentials?.let { it.email to it.password } }, { active() && ready() }, { view.url },
         { script, callback -> view.evaluateJavascript(script, callback) },
@@ -59,6 +63,7 @@ internal class LemidaBackgroundSignIn(
     init {
         if (receivesSms) ContextCompat.registerReceiver(context, receiver, IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION),
             Manifest.permission.BROADCAST_SMS, null, ContextCompat.RECEIVER_EXPORTED)
+        forwarded?.start()
         handler.postDelayed(poll, 750)
     }
     fun documentChanged() { credentialPoll.invalidate(); mfaPoll.invalidate() }
@@ -68,6 +73,7 @@ internal class LemidaBackgroundSignIn(
         closed = true
         handler.removeCallbacksAndMessages(null)
         if (receivesSms) context.unregisterReceiver(receiver)
+        forwarded?.stop()
         mfa.discardCode()
     }
     companion object {
