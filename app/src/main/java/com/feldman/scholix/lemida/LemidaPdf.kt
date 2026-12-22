@@ -12,7 +12,7 @@ data class LemidaPdf(val name: String, val url: String) {
         return if (base.endsWith(".pdf", true)) base else "$base.pdf"
     }
     companion object {
-        const val MAX_BYTES = 20 * 1024 * 1024
+        const val MAX_BYTES = 60 * 1024 * 1024
         fun from(name: String, raw: String, pdfHint: Boolean = true): LemidaPdf? = runCatching {
             val uri = URI("${LemidaParser.BASE}/").resolve(raw)
             if (!allowedUrl(uri.toString()) || (!pdfHint && !uri.path.endsWith(".pdf", true))) return null
@@ -29,7 +29,7 @@ data class LemidaPdf(val name: String, val url: String) {
                     (path == "/mod/resource/view.php" && Regex("(?:^|&)id=[1-9][0-9]*(?:&|$)").containsMatchIn(uri.rawQuery.orEmpty())))
         }.getOrDefault(false)
         fun requireFile(file: File) {
-            if (file.length() !in 5L..MAX_BYTES.toLong()) throw IOException("The PDF is empty or exceeds the 20 MB limit.")
+            if (file.length() !in 5L..MAX_BYTES.toLong()) throw IOException("The PDF is empty or exceeds the 60 MB limit.")
             val header = ByteArray(5)
             file.inputStream().use { if (it.read(header) != 5 || !header.contentEquals("%PDF-".toByteArray()))
                 throw IOException("Lemida did not return a PDF. Reconnect and try again.") }

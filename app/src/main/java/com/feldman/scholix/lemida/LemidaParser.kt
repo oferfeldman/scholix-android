@@ -10,15 +10,26 @@ import java.net.URI
 import java.net.URLDecoder
 import java.math.BigInteger
 
-data class LemidaCourse(val id: Int, val name: String) {
+/** [start] and [end] are Lemida's own course dates in seconds, 0 when it states none. */
+data class LemidaCourse(val id: Int, val name: String, val shortName: String = "", val category: String = "",
+                        val start: Long = 0, val end: Long = 0) {
     companion object {
         fun encode(courses: List<LemidaCourse>) = JSONArray(courses.map {
-            JSONObject().put("id", it.id).put("name", it.name)
+            JSONObject().put("id", it.id).put("name", it.name).put("shortName", it.shortName)
+                .put("category", it.category).put("start", it.start).put("end", it.end)
         }).toString()
         fun decode(raw: String): List<LemidaCourse> = JSONArray(raw).let { array ->
             (0 until array.length()).map { array.getJSONObject(it).let { course ->
-                LemidaCourse(course.getInt("id"), course.getString("name"))
+                LemidaCourse(course.getInt("id"), course.getString("name"), course.optString("shortName"),
+                    course.optString("category"), course.optLong("start"), course.optLong("end"))
             } }
+        }
+
+        /** One course as Moodle's course list describes it. */
+        fun fromMoodle(course: JSONObject): LemidaCourse {
+            fun text(key: String) = if (course.isNull(key)) "" else Jsoup.parse(course.optString(key)).text()
+            return LemidaCourse(course.getInt("id"), Jsoup.parse(course.getString("fullname")).text(),
+                text("shortname"), text("coursecategory"), course.optLong("startdate"), course.optLong("enddate"))
         }
     }
 }

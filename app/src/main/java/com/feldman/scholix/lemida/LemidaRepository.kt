@@ -21,7 +21,9 @@ import java.io.IOException
 
 data class LemidaSnapshot(val homework: List<Homework> = emptyList(), val courses: List<LemidaCourse> = emptyList(),
     val status: String = "", val updated: Long = 0, val enabled: Boolean = false, val needsLogin: Boolean = false,
-    val loaded: Boolean = false, val account: String = "", val materials: List<LemidaMaterial> = emptyList())
+    val loaded: Boolean = false, val account: String = "", val materials: List<LemidaMaterial> = emptyList(),
+    /** Due times Lemida's own timeline states, by activity; null until it has been read once. */
+    val timeline: Map<String, Long>? = null)
 
 class LemidaRepository internal constructor(context: Context, preferencesName: String,
     private val browserFactory: (Context, String?, WebView?) -> LemidaTransport) {
@@ -59,7 +61,8 @@ class LemidaRepository internal constructor(context: Context, preferencesName: S
         return LemidaSnapshot(homework, courses, values["status"] as? String ?: "",
             values["last_sync"] as? Long ?: 0L, values["enabled"] as? Boolean ?: false,
             values["needs_login"] as? Boolean ?: false, loaded = true, account = values["user_id"] as? String ?: "",
-            materials = decodedMaterials.of(values["materials"] as? String ?: "[]"))
+            materials = decodedMaterials.of(values["materials"] as? String ?: "[]"),
+            timeline = (values["timeline"] as? String)?.let { decodedTimeline.of(it) })
     }
     fun setUserAgent(value: String) { prefs.edit().putString("user_agent", value).apply() }
     private fun detailKey(item: Homework) = "detail:${prefs.getString("user_id", "")}:${item.id}"
@@ -131,34 +134,84 @@ class LemidaRepository internal constructor(context: Context, preferencesName: S
         }
     }
 
+    /** Runs [block] in a signed-in Lemida browser of the saved account. Call under [mutex]. */
+    private suspend fun <T> signedIn(block: suspend (LemidaTransport) -> T): T = withContext(Dispatchers.IO) {
+        val browser = withContext(Dispatchers.Main) { browserFactory(appContext, prefs.getString("user_agent", null), null) }
+        try {
+            browser.prepare()
+            val page = browser.get("${LemidaParser.BASE}/my/")
+            if (!LemidaParser.authenticated(page)) throw LemidaSessionExpired()
+            check(LemidaParser.config(page, "userId") == prefs.getString("user_id", null)) { "The signed-in account changed. Refresh Lemida first." }
+            block(browser)
+        } catch (e: LemidaSessionExpired) {
+            prefs.edit().putBoolean("needs_login", true).putString("status", e.message).commit()
+            throw e
+        } finally { browser.close() }
+    }
+
+    private fun knownFile(material: LemidaMaterial): Boolean = material.type == "resource" && LemidaPdf.allowedUrl(material.url) &&
+        (cachedMaterials().any { it.id == material.id && it.url == material.url } ||
+            cachedMaterials().any { it.type == "folder" && material.id.startsWith("${it.id}/") &&
+                cachedFolder(it)?.any { file -> file.id == material.id && file.url == material.url } == true })
+
     /** Downloads posted course material that is a PDF; anything else opens on Lemida instead. */
     suspend fun openMaterial(material: LemidaMaterial): java.io.File = mutex.withLock {
         withContext(Dispatchers.IO) {
-            require(material.type == "resource" && LemidaPdf.allowedUrl(material.url) &&
-                cachedMaterials().any { it.id == material.id && it.url == material.url }) { "Refresh Lemida before opening this file." }
+            require(knownFile(material)) { "Refresh Lemida before opening this file." }
             val directory = java.io.File(appContext.cacheDir, "lemida-pdf").apply { mkdirs() }
             directory.listFiles()?.filter { it.name.startsWith("material-") && it.extension == "pdf" }
                 ?.sortedByDescending { it.lastModified() }?.drop(4)?.forEach { it.delete() }
             val file = java.io.File.createTempFile("material-", ".pdf", directory)
-            val browser = withContext(Dispatchers.Main) { browserFactory(appContext, prefs.getString("user_agent", null), null) }
             var complete = false
             try {
-                browser.prepare()
-                val page = browser.get("${LemidaParser.BASE}/my/")
-                if (!LemidaParser.authenticated(page)) throw LemidaSessionExpired()
-                check(LemidaParser.config(page, "userId") == prefs.getString("user_id", null)) { "The signed-in account changed. Refresh Lemida first." }
-                browser.downloadPdf(material.url, file)
+                signedIn { it.downloadPdf(material.url, file) }
                 LemidaPdf.requireFile(file)
                 complete = true
                 file
-            } catch (e: LemidaSessionExpired) {
-                prefs.edit().putBoolean("needs_login", true).putString("status", e.message).commit()
-                throw e
-            } finally {
-                if (!complete) file.delete()
-                browser.close()
+            } finally { if (!complete) file.delete() }
+        }
+    }
+
+    private fun folderKey(folder: LemidaMaterial) = "folder:${prefs.getString("user_id", "")}:${folder.id}"
+
+    /** A folder's files as last read, or null before it was opened once. */
+    fun cachedFolder(folder: LemidaMaterial): List<LemidaMaterial>? =
+        prefs.getString(folderKey(folder), null)?.let(LemidaMaterial::decode)
+
+    /** Reads the files a lecturer put in a Lemida folder. */
+    suspend fun folder(folder: LemidaMaterial): List<LemidaMaterial> = mutex.withLock {
+        require(folder.type == "folder" && cachedMaterials().any { it.id == folder.id && it.url == folder.url }) {
+            "Refresh Lemida before opening this folder." }
+        val files = signedIn { LemidaFolder.files(it.get(folder.url), folder) }
+        withContext(Dispatchers.IO) {
+            check(prefs.edit().putString(folderKey(folder), LemidaMaterial.encode(files)).commit()) { "Could not save the folder." }
+        }
+        files
+    }
+
+    /**
+     * Downloads [files] in one Lemida session and hands each to [save]. Returns the names of those
+     * that failed, so a folder with one broken file still gives the rest.
+     */
+    suspend fun downloadAll(files: List<LemidaMaterial>, progress: (Int) -> Unit,
+                            save: suspend (LemidaMaterial, java.io.File) -> Unit): List<String> = mutex.withLock {
+        val failed = mutableListOf<String>()
+        val directory = java.io.File(appContext.cacheDir, "lemida-pdf").apply { mkdirs() }
+        signedIn { browser ->
+            files.forEachIndexed { index, material ->
+                withContext(Dispatchers.Main) { progress(index) }
+                require(knownFile(material)) { "Refresh Lemida before downloading." }
+                val file = java.io.File.createTempFile("folder-", ".pdf", directory)
+                try {
+                    browser.downloadPdf(material.url, file)
+                    save(material, file)
+                } catch (e: CancellationException) { throw e }
+                catch (e: LemidaSessionExpired) { throw e }
+                catch (e: Exception) { failed += material.title }
+                finally { file.delete() }
             }
         }
+        failed
     }
 
     /** Returns the account of the successfully committed snapshot, for guarded alert delivery. */
@@ -178,7 +231,7 @@ class LemidaRepository internal constructor(context: Context, preferencesName: S
                             ?: throw IOException("Could not identify the signed-in Lemida account.")
                         val key = LemidaParser.config(homepage, "sesskey")
                             ?: throw IOException("Could not discover the Moodle session key.")
-                        val courses = linkedMapOf<Int, String>()
+                        val courses = linkedMapOf<Int, LemidaCourse>()
                         var offset = 0
                         var complete = false
                         for (page in 0 until 100) {
@@ -192,8 +245,7 @@ class LemidaRepository internal constructor(context: Context, preferencesName: S
                             val next = LemidaParser.nextCourseOffset(data, offset)
                             val batch = data.getJSONArray("courses")
                             for (i in 0 until batch.length()) {
-                                val c = batch.getJSONObject(i)
-                                courses[c.getInt("id")] = org.jsoup.Jsoup.parse(c.getString("fullname")).text()
+                                LemidaCourse.fromMoodle(batch.getJSONObject(i)).let { courses[it.id] = it }
                             }
                             if (next == offset) { complete = true; break }
                             offset = next
@@ -202,7 +254,9 @@ class LemidaRepository internal constructor(context: Context, preferencesName: S
                         val sameAccount = prefs.getString("user_id", null) == user
                         val previous = if (sameAccount) cached().associateBy { it.id } else emptyMap()
                         val materials = mutableListOf<LemidaMaterial>()
-                        val items = courses.flatMap { (id, name) ->
+                        val items = courses.values.flatMap { course ->
+                            val id = course.id
+                            val name = course.name
                             val payload = JSONArray().put(JSONObject().put("index", 0)
                                 .put("methodname", "core_courseformat_get_state").put("args", JSONObject().put("courseid", id)))
                             val raw = browser.post("${LemidaParser.BASE}/lib/ajax/service.php?sesskey=$key", payload.toString())
@@ -214,13 +268,27 @@ class LemidaRepository internal constructor(context: Context, preferencesName: S
                                 item.copy(dates = previous[item.id]?.dates.orEmpty())
                             }
                         }
+                        // Due times come from the timeline on Lemida's own dashboard. They are extra: a
+                        // site without it still gives its courses and work.
+                        val timeline = try {
+                            LemidaDue.timeline(LemidaParser.ajaxData(browser.post(
+                                "${LemidaParser.BASE}/lib/ajax/service.php?sesskey=$key",
+                                LemidaDue.timelineRequest(System.currentTimeMillis() / 1000))))
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: LemidaSessionExpired) { throw e }
+                        catch (e: Exception) { null }
                         val seen = if (sameAccount) prefs.getStringSet("seen", null)?.toSet() else null
                         val pending = if (sameAccount) LemidaParser.decode(prefs.getString("pending", "[]") ?: "[]") else emptyList()
                         val alerts = LemidaParser.pendingAlerts(items, seen, pending)
                         // Commit only after every course succeeded. Never turn an error into an empty baseline.
                         check(prefs.edit().putString("homework", LemidaParser.encode(items)).putString("user_id", user)
                             .putString("materials", LemidaMaterial.encode(materials))
-                            .putString("courses", LemidaCourse.encode(courses.map { (id, name) -> LemidaCourse(id, name) }))
+                            .putString("courses", LemidaCourse.encode(courses.values.toList()))
+                            .apply {
+                                // A failed read keeps the last times of the same account only.
+                                if (timeline != null) putString("timeline", LemidaDue.encode(timeline))
+                                else if (!sameAccount) remove("timeline")
+                            }
                             .putStringSet("seen", seen.orEmpty() + items.map { it.id })
                             .putString("pending", LemidaParser.encode(alerts))
                             .putLong("last_sync", System.currentTimeMillis()).putBoolean("needs_login", false)
@@ -279,6 +347,7 @@ class LemidaRepository internal constructor(context: Context, preferencesName: S
         private val decodedHomework = LastDecoded(LemidaParser::decode)
         private val decodedCourses = LastDecoded { raw: String -> LemidaCourse.decode(raw).sortedBy { it.name } }
         private val decodedMaterials = LastDecoded(LemidaMaterial::decode)
+        private val decodedTimeline = LastDecoded(LemidaDue::decode)
     }
 }
 

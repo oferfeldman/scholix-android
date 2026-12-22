@@ -639,6 +639,7 @@ fun MainScreen(
             AppDest.Messages,
             AppDest.MessageDetail("", ""),
             AppDest.OpenUAssignment("", ""),
+            AppDest.LemidaCourse(),
             AppDest.LemidaAssignment(),
             AppDest.OpenUAttachment("", "", ""),
             AppDest.OpenUDraftHelp,
@@ -922,7 +923,7 @@ fun MainScreen(
             modifier = Modifier.fillMaxSize(),
             backStack = backStack,
             motionLevel = motionLevel,
-            backNavigationBehavior = if (courseScope != null) MotionBackNavigationBehavior.PopLatest
+            backNavigationBehavior = if (courseScope != null || backStack.backStack.any { it is AppDest.LemidaCourse }) MotionBackNavigationBehavior.PopLatest
                 else MotionBackNavigationBehavior.PopPaneGroup,
             navigationDestinations = navigationPages,
             theme = null,

@@ -64,6 +64,8 @@ private val subjectIconKeywords: List<Pair<String, String>> = listOf(
 
     // Math
     "מתמטיקה" to MotionSymbols.ic_function,
+    "אלגברה" to MotionSymbols.ic_function,
+    "אינפי" to MotionSymbols.ic_function,
     "חשבון" to MotionSymbols.ic_calculate,
     "math" to MotionSymbols.ic_function,
 
@@ -78,6 +80,7 @@ private val subjectIconKeywords: List<Pair<String, String>> = listOf(
     // Physics
     "פיזיקה" to MotionSymbols.ic_orbit,
     "פיסיקה" to MotionSymbols.ic_orbit,
+    "מכניקה" to MotionSymbols.ic_orbit,
     "physics" to MotionSymbols.ic_orbit,
 
     // General science
@@ -87,6 +90,7 @@ private val subjectIconKeywords: List<Pair<String, String>> = listOf(
     "היסטוריה" to MotionSymbols.ic_history_edu,
     "history" to MotionSymbols.ic_history_edu,
     "אזרחות" to MotionSymbols.ic_gavel,
+    "משפט" to MotionSymbols.ic_gavel,
 
     // Bible / religion
     "תנך" to MotionSymbols.ic_menu_book,

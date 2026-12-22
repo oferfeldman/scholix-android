@@ -198,7 +198,7 @@ internal class LemidaBrowser(context: Context, agent: String?, supplied: WebView
         check(!closed)
         val slot = "lemida_pdf_" + UUID.randomUUID().toString().replace("-", "")
         try {
-            withTimeoutOrNull(60_000) {
+            withTimeoutOrNull(180_000) {
                 if (evaluate(LemidaPdfScript.start(slot, url)) != "true") throw LemidaSessionExpired()
                 var result: JSONObject
                 while (true) {
@@ -208,7 +208,7 @@ internal class LemidaBrowser(context: Context, agent: String?, supplied: WebView
                 }
                 if (result.optBoolean("verification")) throw LemidaSessionExpired()
                 if (result.optBoolean("lost")) throw IOException("Lemida navigated while opening the PDF. Try again.")
-                if (result.optBoolean("error")) throw IOException(if (result.optBoolean("oversized")) "This PDF exceeds the 20 MB limit." else "The PDF could not download. Try again.")
+                if (result.optBoolean("error")) throw IOException(if (result.optBoolean("oversized")) "This PDF exceeds the 60 MB limit." else "The PDF could not download. Try again.")
                 val size = result.getInt("size")
                 if (size !in 5..LemidaPdf.MAX_BYTES) throw IOException("The PDF is empty or too large.")
                 file.outputStream().use { output ->

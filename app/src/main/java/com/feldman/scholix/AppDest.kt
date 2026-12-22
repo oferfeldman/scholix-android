@@ -151,6 +151,22 @@ sealed class AppDest : MotionDest {
         }
     }
 
+    /** One Lemida course: what is due, what is new, and its sections. Opens out of its card. */
+    @Serializable
+    @Parcelize
+    data class LemidaCourse(val courseId: Int = 0) : AppDest() {
+        @IgnoredOnParcel @Transient override val label = "Course"
+        @IgnoredOnParcel @Transient override val parent: MotionDest = Materials
+        // The whole screen: its files are read here, and half a tablet is too narrow for a page of notes.
+        @IgnoredOnParcel @Transient override val pane = MotionPaneType.FULL
+        @IgnoredOnParcel @Transient override val showNavigation = false
+        @Composable
+        override fun Content(onNavigate: MotionNavigator, onBack: () -> Unit, searchQuery: String,
+                             onFabAction: ((() -> Unit) -> Unit) -> Unit) {
+            com.feldman.scholix.lemida.LemidaCoursePage(courseId, onNavigate, onBack)
+        }
+    }
+
     /** One Lemida activity's details, opened as its own page so Motion animates it in and back. */
     @Serializable
     @Parcelize
