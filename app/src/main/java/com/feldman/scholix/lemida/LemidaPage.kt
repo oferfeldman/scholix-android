@@ -370,6 +370,12 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
     MotionScaffold(modifier = Modifier.fillMaxSize(), topBar = { if (filesOnly && !com.feldman.scholix.LocalProviderHeaderVisible.current) SettingsTopBar(if (selectedCourseId != null) "Course" else "Course content", onBack) }) {
         if (!filesOnly && onBack != null) Item { com.feldman.motion.MotionBackButton(onClick = onBack) }
         if (coursePicker != null && !com.feldman.scholix.LocalProviderHeaderVisible.current) Item { coursePicker() }
+        if (filesOnly) courses.firstOrNull { it.id == courseFilter }?.let { course ->
+            Item { CourseHeader(card(course, withTerm = true), favourites.isCourse(course.id), { favourites.toggleCourse(course.id) }) {
+                context.startActivity(com.feldman.scholix.browser.ScholixBrowserActivity.intent(context,
+                    "${LemidaParser.BASE}/course/view.php?id=${course.id}", course.name))
+            } }
+        }
         Item {
             LemidaHomeworkFilters(
                 count = visible.size, updated = updated, courses = favourites.starredFirst(courses) { it.id },
@@ -458,10 +464,6 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
             }
         } else if (courseOverview != null) {
             val course = courseOverview
-            Item { CourseHeader(card(course, withTerm = true), favourites.isCourse(course.id), { favourites.toggleCourse(course.id) }) {
-                context.startActivity(com.feldman.scholix.browser.ScholixBrowserActivity.intent(context,
-                    "${LemidaParser.BASE}/course/view.php?id=${course.id}", course.name))
-            } }
             materialError?.let { message -> Item { Text(message, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp)) } }
             upcoming.filter { it.first.courseId == course.id }.takeIf { it.isNotEmpty() }?.let { soon ->
                 Title("Due soon")
@@ -526,13 +528,13 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
         if (!organised) (workByCourse.keys + recitationsByCourse.keys).toList().sortedByDescending { courseId ->
             maxOf(workByCourse[courseId]?.maxOf { LemidaActivities.recency(it) } ?: 0L,
                 recitationsByCourse[courseId]?.maxOf { it.id.substringAfterLast(':').toLongOrNull() ?: 0L } ?: 0L)
-        }.let { favourites.starredFirst(it) { id -> id } }
+        }.sortedBy { id -> if (courses.firstOrNull { it.id == id }.isFinished(currentTerm)) 1 else 0 }.let { favourites.starredFirst(it) { id -> id } }
             .forEach { courseId ->
             val group = workByCourse[courseId].orEmpty()
             val color = MotionThemeDefaults.VibrantIconBackgrounds[Math.floorMod(courseId, MotionThemeDefaults.VibrantIconBackgrounds.size)]
             val courseName = group.firstOrNull()?.course ?: recitationsByCourse[courseId].orEmpty().first().course
             val foldable = !searching && courseFilter == null && !filesOnly
-            val finished = currentTerm != null && courses.firstOrNull { it.id == courseId }?.let { LemidaOrganizer.term(it.start) }?.let { it < currentTerm } == true
+            val finished = courses.firstOrNull { it.id == courseId }.isFinished(currentTerm)
             val open = !foldable || finished == ("work:$courseId" in flipped)
             Item { CourseHeading(courseName, favourites.isCourse(courseId), open = open.takeIf { foldable },
                 detail = countLabel(group.size + recitationsByCourse[courseId].orEmpty().size, "item"),
@@ -547,7 +549,7 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
                     Section { items.forEach { item ->
                         StarredRow(key = item.id, title = item.title,
                             description = item.dates.ifBlank { LemidaDue.of(item, snapshot.timeline)?.label(now).orEmpty() }.takeIf { it.isNotBlank() },
-                            icon = painterResource(if (item.type == "quiz") R.drawable.ic_schedule else R.drawable.ic_docs),
+                            icon = rememberSymbolPainter(moduleSymbol(item.type)),
                             iconStyle = MotionSectionDefaults.iconStyle(containerColor = color.color, contentColor = color.onColor),
                             starred = favourites.isItem(item.id), onStar = { favourites.toggleItem(item.id) },
                             onClick = { if (onOpenItem != null) onOpenItem(item) else selectedId = item.id })
@@ -832,6 +834,10 @@ internal fun LemidaHomeworkDetail(item: Homework, repo: LemidaRepository, accoun
         BottomBarSpacer(minMargin = 24.dp)
     }
 }
+
+/** Whether the course belongs to a semester before [current]. */
+private fun LemidaCourse?.isFinished(current: LemidaOrganizer.Term?): Boolean =
+    current != null && this?.let { LemidaOrganizer.term(it.start) }?.let { it < current } == true
 
 /** A course's name over its list, with the star that keeps it at the top. */
 @Composable

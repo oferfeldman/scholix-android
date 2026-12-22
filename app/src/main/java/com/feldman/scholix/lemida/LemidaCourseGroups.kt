@@ -51,6 +51,7 @@ internal object LemidaOrganizer {
     /** A course's sections in Lemida's order. */
     fun sections(materials: List<LemidaMaterial>): List<LemidaSection> =
         materials.groupBy { it.sectionIndex to it.section }.map { (key, items) -> LemidaSection(key.first, key.second.ifBlank { "General" }, items) }
+            .sortedBy { it.index }
 
     /** The section last added to: this week's, in a course organised by weeks. */
     fun current(sections: List<LemidaSection>): LemidaSection? =

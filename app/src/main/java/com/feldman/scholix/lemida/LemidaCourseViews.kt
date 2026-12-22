@@ -73,7 +73,7 @@ import kotlinx.coroutines.launch
 /** What a course's card says about it. */
 internal data class LemidaCourseCard(val course: LemidaCourse, val summary: String, val due: String?, val newest: String?)
 
-internal fun countLabel(count: Int, one: String, many: String = "${one}s") = if (count == 1) "1 $one" else "$count $many"
+internal fun countLabel(count: Int, one: String, many: String = "${one}s") = (if (count == 1) "1 $one" else "$count $many").replace(' ', '\u00a0')
 
 internal fun courseColor(courseId: Int) =
     MotionThemeDefaults.VibrantIconBackgrounds[Math.floorMod(courseId, MotionThemeDefaults.VibrantIconBackgrounds.size)]
@@ -93,7 +93,8 @@ internal fun FoldHeading(title: String, open: Boolean, modifier: Modifier = Modi
                 Column(Modifier.weight(1f)) {
                     Text(title, style = typography.titleMedium, fontWeight = FontWeight.SemiBold,
                         color = if (prominent) colorScheme.onSurface else colorScheme.primary)
-                    if (detail != null) Text(detail, style = typography.bodySmall, color = colorScheme.onSurfaceVariant)
+                    // Isolated left-to-right: an English count under a Hebrew heading keeps its number first.
+                    if (detail != null) Text("\u2066$detail\u2069", style = typography.bodySmall, color = colorScheme.onSurfaceVariant)
                 }
                 Icon(rememberSymbolPainter(MotionSymbols.ic_keyboard_arrow_down), null, Modifier.size(24.dp).rotate(turn),
                     tint = colorScheme.onSurfaceVariant)
@@ -235,7 +236,7 @@ internal fun LemidaFolderScreen(folder: LemidaMaterial, repo: LemidaRepository, 
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(folder.course, style = typography.titleMedium, color = colorScheme.primary)
-                            files?.let { Text(countLabel(it.size, "file"), style = typography.bodySmall, color = colorScheme.onSurfaceVariant) }
+                            files?.let { Text("\u2066${countLabel(it.size, "file")}\u2069", style = typography.bodySmall, color = colorScheme.onSurfaceVariant) }
                         }
                         if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                     }
