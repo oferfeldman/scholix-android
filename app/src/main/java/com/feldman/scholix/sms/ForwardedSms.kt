@@ -66,6 +66,7 @@ internal class ForwardedSmsWatcher(context: Context, private val onSms: (Forward
     @Volatile private var since = Long.MAX_VALUE
     private val delivered = DeliveredCodes()
     private var registered = false
+    private var routed = false
     private val direct = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != ACTION) return
@@ -77,6 +78,7 @@ internal class ForwardedSmsWatcher(context: Context, private val onSms: (Forward
     /** Accept texts forwarded at or after [requestedAt] (SystemClock.elapsedRealtime). */
     fun start(requestedAt: Long = SystemClock.elapsedRealtime()) {
         since = requestedAt
+        if (!routed) { routed = true; TailscaleRoute.of(app).acquire() }
         runCatching { clipboard?.addPrimaryClipChangedListener(this) }
         // Only an app holding Seamless's signature permission can send this.
         if (!registered) registered = runCatching {
@@ -87,6 +89,7 @@ internal class ForwardedSmsWatcher(context: Context, private val onSms: (Forward
 
     fun stop() {
         since = Long.MAX_VALUE
+        if (routed) { routed = false; TailscaleRoute.of(app).release() }
         runCatching { clipboard?.removePrimaryClipChangedListener(this) }
         if (registered) { registered = false; runCatching { app.unregisterReceiver(direct) } }
     }
