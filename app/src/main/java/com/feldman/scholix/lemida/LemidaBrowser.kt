@@ -64,7 +64,9 @@ internal class LemidaBrowser(context: Context, agent: String?, supplied: WebView
             }
         }
     }
-    override suspend fun get(url: String): String = withContext(Dispatchers.Main) {
+    override suspend fun get(url: String): String = read(url, early = false)
+    override suspend fun getEarly(url: String): String = read(url, early = true)
+    private suspend fun read(url: String, early: Boolean): String = withContext(Dispatchers.Main) {
         check(!closed) { "Lemida browser is closed." }
         var complete = false
         val allowReconnect = url == "${LemidaParser.BASE}/my/"
@@ -89,6 +91,21 @@ internal class LemidaBrowser(context: Context, agent: String?, supplied: WebView
                             pageGeneration++
                             pageReady = false
                             background?.documentChanged()
+                            if (early && android.net.Uri.parse(url).host == "lemida.biu.ac.il") whenParsed(web, url, pageGeneration)
+                        }
+                        /** Asks every little while until the page is parsed, is finished, or is another page. */
+                        private fun whenParsed(web: WebView, page: String, generation: Long) {
+                            fun current() = continuation.isActive && !closed && !ownerDestroyed() && !pageReady &&
+                                generation == pageGeneration && web.webViewClient === this
+                            web.postDelayed({
+                                if (current()) web.evaluateJavascript(LemidaRequestScript.parsedDocument(page)) { raw ->
+                                    if (current()) {
+                                        val html = runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull()
+                                        if (html != null && LemidaParser.authenticated(html)) continuation.resume(html)
+                                        else whenParsed(web, page, generation)
+                                    }
+                                }
+                            }, 80)
                         }
                         override fun onReceivedError(web: WebView, request: WebResourceRequest, error: WebResourceError) {
                             // Broken images/resources must not discard an otherwise usable page.
@@ -182,7 +199,7 @@ internal class LemidaBrowser(context: Context, agent: String?, supplied: WebView
                         snapshot()
                         return@withTimeoutOrNull result.getString("body")
                     }
-                    delay(250)
+                    delay(60)
                 }
                 @Suppress("UNREACHABLE_CODE") ""
             } ?: throw IOException("Moodle course request timed out. Try Refresh.")

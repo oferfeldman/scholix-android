@@ -228,6 +228,8 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
     }
     val signInScope = rememberCoroutineScope()
     fun reconnect() {
+        // Starting over would cancel a sign-in that may already have asked for its one text.
+        if (repo.syncing.value) return
         signInScope.launch {
             val automatic = withContext(Dispatchers.IO) { LemidaSignInStore(context).canRecover() } &&
                 !repo.status().startsWith("Open Sign in to Lemida")
@@ -433,7 +435,10 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
                 },
             )
         }
-        if (updated == 0L || needsLogin) Section {
+        if (signingIn(syncing, updated, needsLogin)) Section {
+            PageItem(title = "Signing in to Lemida…", description = "Scholix does this by itself; nothing to tap",
+                icon = painterResource(R.drawable.ic_docs), onClick = {})
+        } else if (updated == 0L || needsLogin) Section {
             PageItem(title = "Sign in to Lemida", description = "Connect to resume assignment updates", icon = painterResource(R.drawable.ic_docs), onClick = {
                 permission.launch(Manifest.permission.POST_NOTIFICATIONS); reconnect()
             })
@@ -643,6 +648,9 @@ internal fun LemidaHomeworkFilters(
     }
 }
 
+/** Whether an expired or first sign-in is being made right now, so there is nothing to ask of the user. */
+internal fun signingIn(syncing: Boolean, updated: Long, needsLogin: Boolean) = syncing && (updated == 0L || needsLogin)
+
 /** One course's content as a page of its own, for [com.feldman.scholix.AppDest.LemidaCourse]. */
 @Composable
 internal fun LemidaCoursePage(courseId: Int, onNavigate: com.feldman.motion.MotionNavigator, onBack: () -> Unit) {
@@ -673,7 +681,7 @@ internal fun LemidaAssignmentPage(itemId: String, onBack: () -> Unit) {
     }
     key(snapshot.account, item.id) {
         LemidaHomeworkDetail(item, repo, snapshot.account, onBack = onBack, interceptBack = false, onReconnect = {
-            scope.launch {
+            if (!repo.syncing.value) scope.launch {
                 val automatic = withContext(Dispatchers.IO) { LemidaSignInStore(context).canRecover() } &&
                     !repo.status().startsWith("Open Sign in to Lemida")
                 if (automatic) LemidaSyncWorker.refresh(context, manual = true)

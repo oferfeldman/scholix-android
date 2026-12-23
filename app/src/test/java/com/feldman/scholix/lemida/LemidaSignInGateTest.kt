@@ -26,4 +26,10 @@ class LemidaSignInGateTest {
         assertFalse(LemidaBackgroundSignIn.otpWithheld(36, 37))
         assertFalse(LemidaBackgroundSignIn.otpWithheld(37, 36))
     }
+    @Test fun aRunningSignInIsNotShownAsOneToMake() {
+        assertTrue(signingIn(syncing = true, updated = 42, needsLogin = true))
+        assertTrue(signingIn(syncing = true, updated = 0, needsLogin = false))
+        assertFalse(signingIn(syncing = false, updated = 42, needsLogin = true))
+        assertFalse(signingIn(syncing = true, updated = 42, needsLogin = false))
+    }
 }

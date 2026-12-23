@@ -128,6 +128,13 @@ object LemidaParser {
         }
     }
 
+    /** The answers to several calls sent together, or null when any is missing or failed, to be asked one by one. */
+    fun ajaxBatch(raw: String, count: Int): List<Any>? = runCatching {
+        val envelope = JSONArray(raw)
+        if (envelope.length() != count) null
+        else List(count) { ajaxData(JSONArray().put(envelope.getJSONObject(it)).toString()) }
+    }.getOrNull()
+
     /** Moodle returns current offset + processed count; only an empty stalled page is complete. */
     fun nextCourseOffset(data: JSONObject, offset: Int): Int {
         val courses = data.optJSONArray("courses")

@@ -21,6 +21,14 @@ internal object LemidaRequestScript {
             ? document.documentElement.outerHTML : null
     )()"""
 
+    /** The signed-in page at [url] once it is parsed, though its images and scripts may still be loading; else null. */
+    fun parsedDocument(url: String) = """(() =>
+        location.origin === '${LemidaParser.BASE}' && location.href === ${JSONObject.quote(url)}
+            && document.readyState !== 'loading' && !!document.body && !document.body.classList.contains('notloggedin')
+            && !!document.querySelector('a[href*="/login/logout.php"]')
+            ? document.documentElement.outerHTML : null
+    )()"""
+
     fun start(slot: String, url: String, body: String) = """(() => {
         if (location.origin !== '${LemidaParser.BASE}' || new URL(${JSONObject.quote(url)}).origin !== location.origin) return false;
         const state = {controller: new AbortController(), result: null};

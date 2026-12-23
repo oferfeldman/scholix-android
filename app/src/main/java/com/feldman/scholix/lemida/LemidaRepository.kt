@@ -81,11 +81,11 @@ class LemidaRepository internal constructor(context: Context, preferencesName: S
                     }
                 }
                 val html = try {
-                    browser.get(item.url).also(::requireAccount)
+                    browser.getEarly(item.url).also(::requireAccount)
                 } catch (error: LemidaSessionExpired) {
                     if (error is LemidaVerificationRequired) throw error
                     // Only the dashboard follows the observed university SSO entry.
-                    requireAccount(browser.get("${LemidaParser.BASE}/my/"))
+                    requireAccount(browser.getEarly("${LemidaParser.BASE}/my/"))
                     browser.get(item.url).also(::requireAccount)
                 }
                 val result = LemidaParser.detail(html)
@@ -223,8 +223,8 @@ class LemidaRepository internal constructor(context: Context, preferencesName: S
                 try {
                     browser.prepare()
                     var authenticatedPageRead = false
-                    suspend fun readSnapshot(): String {
-                        val homepage = browser.get("${LemidaParser.BASE}/my/")
+                    suspend fun readSnapshot(early: Boolean): String {
+                        val homepage = if (early) browser.getEarly("${LemidaParser.BASE}/my/") else browser.get("${LemidaParser.BASE}/my/")
                         if (!LemidaParser.authenticated(homepage)) throw LemidaSessionExpired()
                         authenticatedPageRead = true
                         val user = LemidaParser.config(homepage, "userId")
@@ -247,20 +247,27 @@ class LemidaRepository internal constructor(context: Context, preferencesName: S
                             for (i in 0 until batch.length()) {
                                 LemidaCourse.fromMoodle(batch.getJSONObject(i)).let { courses[it.id] = it }
                             }
-                            if (next == offset) { complete = true; break }
+                            // A page that is not full is the last one; no need to ask for an empty one after it.
+                            if (next == offset || batch.length() < 50) { complete = true; break }
                             offset = next
                         }
                         if (!complete) throw IOException("Course pagination did not finish; previous data preserved.")
                         val sameAccount = prefs.getString("user_id", null) == user
                         val previous = if (sameAccount) cached().associateBy { it.id } else emptyMap()
                         val materials = mutableListOf<LemidaMaterial>()
-                        val items = courses.values.flatMap { course ->
+                        fun stateCall(index: Int, course: Int) = JSONObject().put("index", index)
+                            .put("methodname", "core_courseformat_get_state").put("args", JSONObject().put("courseid", course))
+                        // Every course in one request. Moodle stops at the first call that fails, so then each is asked alone.
+                        val together = if (courses.size < 2) null else try {
+                            LemidaParser.ajaxBatch(browser.post("${LemidaParser.BASE}/lib/ajax/service.php?sesskey=$key",
+                                JSONArray(courses.keys.mapIndexed(::stateCall)).toString()), courses.size)
+                        } catch (e: LemidaSessionExpired) { throw e }
+                        catch (e: IOException) { null }
+                        val items = courses.values.withIndex().flatMap { (index, course) ->
                             val id = course.id
                             val name = course.name
-                            val payload = JSONArray().put(JSONObject().put("index", 0)
-                                .put("methodname", "core_courseformat_get_state").put("args", JSONObject().put("courseid", id)))
-                            val raw = browser.post("${LemidaParser.BASE}/lib/ajax/service.php?sesskey=$key", payload.toString())
-                            val state = LemidaParser.ajaxData(raw) as? String
+                            val state = (together?.get(index) ?: LemidaParser.ajaxData(browser.post(
+                                "${LemidaParser.BASE}/lib/ajax/service.php?sesskey=$key", JSONArray().put(stateCall(0, id)).toString()))) as? String
                                 ?: throw IOException("Unexpected Moodle activity data. Previous assignments preserved.")
                             // Material is extra; a course whose layout can't be read still gives its work.
                             materials += runCatching { LemidaMaterial.fromState(state, id, name) }.getOrDefault(emptyList())
@@ -298,12 +305,13 @@ class LemidaRepository internal constructor(context: Context, preferencesName: S
                         return user
                     }
                     try {
-                        readSnapshot()
-                    } catch (error: LemidaSessionExpired) {
-                        if (!authenticatedPageRead || error is LemidaVerificationRequired) throw error
+                        readSnapshot(early = true)
+                    } catch (error: IOException) {
+                        if (!authenticatedPageRead) throw error
                         // A session can expire after the dashboard and before an AJAX response.
-                        // Restart the entire snapshot once with a freshly discovered session key.
-                        readSnapshot()
+                        // A page answered early can also still move on, for the site's own browser check.
+                        // Restart the entire snapshot once, from the finished page and its session key.
+                        readSnapshot(early = false)
                     }
                 } catch (e: CancellationException) {
                     throw e
