@@ -90,6 +90,53 @@ class QuestionHeadingsTest {
         assertEquals(listOf(PageBand(0, .04f, 1f), PageBand(1, 0f, .045f)), crops[0].map { it.rounded() })
     }
 
+    @Test fun aPartTitleEndsTheQuestionBeforeItEvenAtTheFootOfAnEarlierPage() {
+        fun line(page: Int, top: Float, text: String, size: Float = 12f) = PdfWord(page, top, top + .015f, .2f, .88f, text, size)
+        val words = (0..2).map { line(it, .05f, "Physics | 2027") } + listOf(
+            line(0, .10f, "Scattering", 16f), line(0, .13f, "Question 1:", 14f), line(0, .17f, "A ball."),
+            // The next page starts with a part title: nothing of it belongs to question 1.
+            line(1, .10f, "Centre of mass", 16f), line(1, .13f, "Question 2:", 14f), line(1, .17f, "Two balls."),
+            line(1, .33f, "Question 3:", 14f), line(1, .37f, "A rocket."), line(1, .88f, "Angular momentum", 16f),
+            line(2, .10f, "Question 4:", 14f), line(2, .14f, "A pendulum."))
+        val crops = QuestionCrops.of(QuestionHeadings.find(words), words, 3).map { bands -> bands.map { it.rounded() } }
+        assertEquals(listOf(PageBand(0, .12f, 1f)), crops[0])
+        assertEquals(listOf(PageBand(1, .12f, .325f)), crops[1])
+        assertEquals(listOf(PageBand(1, .32f, .875f)), crops[2])
+        assertEquals(listOf(PageBand(2, .09f, 1f)), crops[3])
+        // Text of the question's own size, or of an unknown one, stays with the question it follows.
+        val plain = words.map { it.copy(size = 0f) }
+        assertEquals(PageBand(1, .32f, 1f), QuestionCrops.of(QuestionHeadings.find(plain), plain, 3)[2].first().rounded())
+    }
+
+    @Test fun aFigureBesideTheTextIsKeptWholeAndAPageNumberIsNotContent() {
+        fun line(top: Float, text: String, size: Float = 12f) = PdfWord(0, top, top + .015f, .5f, .88f, text, size)
+        val words = listOf(line(.10f, "Question 1:", 14f), line(.14f, "A pendulum."), line(.18f, "Find its period."),
+            // As large as the headings, and larger than the text: still a title.
+            line(.26f, "Pulleys", 14f), line(.29f, "Question 2:", 14f), line(.33f, "Two masses."), line(.36f, "Find the tension."),
+            line(.95f, "- 1 -"))
+        val figure = PdfWord(0, .11f, .285f, .1f, .3f, "$IMAGE_MARK 0.20×0.18")
+        fun crops(all: List<PdfWord>) = QuestionCrops.of(QuestionHeadings.find(words), all, 1).map { it.single().rounded() }
+        assertEquals(listOf(PageBand(0, .09f, .255f), PageBand(0, .28f, .945f)), crops(words))
+        assertEquals(PageBand(0, .09f, .289f), crops(words + figure)[0])
+        // A figure that is mostly the next question's does not stretch this one.
+        assertEquals(PageBand(0, .09f, .255f), crops(words + figure.copy(top = .25f, bottom = .4f))[0])
+    }
+
+    @Test fun blankPaperIsCutFromBelowAQuestionButNothingDrawnIs() {
+        val rows = BooleanArray(1000) { it in 340..450 || it in 600..640 }
+        val band = PageBand(0, .33f, 1f)
+        // The figure at 600..640 is the last thing drawn.
+        assertEquals(listOf(PageBand(0, .33f, .653f)), QuestionCrops.trimmed(listOf(band)) { rows }.map { it.rounded() })
+        assertEquals(listOf(PageBand(0, .33f, .463f)), QuestionCrops.trimmed(listOf(band.copy(bottom = .5f))) { rows }.map { it.rounded() })
+        assertEquals(listOf(band), QuestionCrops.trimmed(listOf(band)) { null })
+        // Ink up to the edge: the band stays as it was.
+        assertEquals(listOf(band), QuestionCrops.trimmed(listOf(band)) { BooleanArray(1000) { true } })
+        // A continuation loses the space above it too, and goes when it is blank.
+        assertEquals(listOf(PageBand(0, .33f, .653f), PageBand(1, .328f, .653f)),
+            QuestionCrops.trimmed(listOf(band, PageBand(1, .1f, 1f), PageBand(2, .1f, 1f))) { if (it == 2) BooleanArray(1000) else rows }.map { it.rounded() })
+        assertEquals(listOf(band), QuestionCrops.trimmed(listOf(band)) { BooleanArray(1000) })
+    }
+
     private fun PageBand.rounded() = PageBand(page, Math.round(top * 10000) / 10000f, Math.round(bottom * 10000) / 10000f)
 
     /**

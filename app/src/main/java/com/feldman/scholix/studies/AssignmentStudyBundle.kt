@@ -1,8 +1,12 @@
 package com.feldman.scholix.studies
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PointF
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.contentstream.PDFGraphicsStreamEngine
 import com.tom_roush.pdfbox.cos.COSName
@@ -47,7 +51,8 @@ object AssignmentStudyBundle {
                                 val box = pdf.getPage(currentPageNo - 1).cropBox
                                 words += PdfWord(currentPageNo - 1,
                                     positions.minOf { it.yDirAdj - it.heightDir } / box.height, positions.maxOf { it.yDirAdj } / box.height,
-                                    positions.minOf { it.xDirAdj } / box.width, positions.maxOf { it.xDirAdj + it.widthDirAdj } / box.width, text)
+                                    positions.minOf { it.xDirAdj } / box.width, positions.maxOf { it.xDirAdj + it.widthDirAdj } / box.width, text,
+                                    positions.maxOf { it.fontSizeInPt })
                             }
                         }
                         stripper.sortByPosition = true
@@ -59,7 +64,8 @@ object AssignmentStudyBundle {
                                 questions.put(question("$sourceId-page-$page", source.name, "Page ${page + 1}",
                                     JSONArray().put(crop(sourceId, page, 0f, 1f))))
                             }
-                        } else QuestionCrops.of(printed, words + pageImages(pdf), pdf.numberOfPages).forEachIndexed { questionIndex, bands ->
+                        } else PageInk(source.file).use { ink -> QuestionCrops.of(printed, words + pageImages(pdf), pdf.numberOfPages)
+                            .map { bands -> QuestionCrops.trimmed(bands, ink::rows) } }.forEachIndexed { questionIndex, bands ->
                             val start = prompts[questionIndex]
                             val crops = JSONArray()
                             bands.forEach { crops.put(crop(sourceId, it.page, it.top, it.bottom)) }
@@ -135,6 +141,33 @@ object AssignmentStudyBundle {
             }.processPage(page)
         }
         images
+    }
+
+    /** Which rows of each page have anything drawn on them, from the page as Android draws it. */
+    private class PageInk(file: File) : java.io.Closeable {
+        private val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        private val renderer = runCatching { PdfRenderer(descriptor) }.getOrNull()
+        private val pages = mutableMapOf<Int, BooleanArray?>()
+
+        fun rows(page: Int): BooleanArray? = pages.getOrPut(page) {
+            runCatching {
+                renderer?.openPage(page)?.use { opened ->
+                    val height = WIDTH * opened.height / opened.width
+                    val bitmap = Bitmap.createBitmap(WIDTH, height, Bitmap.Config.ARGB_8888)
+                    try {
+                        bitmap.eraseColor(Color.WHITE)
+                        opened.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        val pixels = IntArray(WIDTH * height)
+                        bitmap.getPixels(pixels, 0, WIDTH, 0, 0, WIDTH, height)
+                        BooleanArray(height) { y -> (y * WIDTH until (y + 1) * WIDTH).any { i ->
+                            minOf(Color.red(pixels[i]), Color.green(pixels[i]), Color.blue(pixels[i])) < 235 } }
+                    } finally { bitmap.recycle() }
+                }
+            }.getOrNull()
+        }
+
+        override fun close() { renderer?.close(); runCatching { descriptor.close() } }
+        private companion object { const val WIDTH = 600 }
     }
 
     /** Answers are worked out by hand, so studies open on Documents' "Math grid" paper preset. */

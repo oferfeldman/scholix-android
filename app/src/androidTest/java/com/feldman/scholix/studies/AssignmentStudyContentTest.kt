@@ -80,6 +80,42 @@ class AssignmentStudyContentTest {
         } finally { file.delete(); bundle?.delete() }
     }
 
+    @Test fun questionsAreCutToWhatIsPrintedAndStopAtTheNextPartsTitle() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        PDFBoxResourceLoader.init(context)
+        val file = File.createTempFile("synthetic-blank-", ".pdf", context.cacheDir)
+        var bundle: File? = null
+        try {
+            PDDocument().use { pdf ->
+                fun page(draw: PDPageContentStream.() -> Unit) {
+                    val page = PDPage().also { pdf.addPage(it) }
+                    PDPageContentStream(pdf, page).use { it.draw() }
+                }
+                fun PDPageContentStream.text(y: Float, size: Float, value: String) {
+                    beginText(); setFont(PDType1Font.HELVETICA, size); newLineAtOffset(40f, y); showText(value); endText()
+                }
+                // A page is 792 points high. Question 1 ends with a drawn figure, not with text.
+                page {
+                    text(740f, 14f, "Question 1"); text(710f, 12f, "A cone.")
+                    moveTo(60f, 640f); lineTo(160f, 560f); stroke()
+                    text(60f, 16f, "Angular momentum")
+                }
+                page { text(740f, 14f, "Question 2"); text(710f, 12f, "A pendulum.") }
+                pdf.save(file)
+            }
+            val assignment = StudyAssignment.create("https://synthetic.invalid", "qa", 1, "assign", "2", "Synthetic assignment")
+            bundle = AssignmentStudyBundle.build(context, assignment, listOf(AssignmentStudySource("Questions.pdf", file)))
+            ZipFile(bundle).use { zip ->
+                val questions = JSONObject(zip.getInputStream(zip.getEntry("study.json")).bufferedReader().readText())
+                    .getJSONObject("study").getJSONArray("questions")
+                val bottoms = (0..1).map { questions.getJSONObject(it).getJSONArray("sourceCrops").apply { assertEquals(1, length()) }
+                    .getJSONObject(0).getDouble("bottom") }
+                assertEquals((792 - 560) / 792.0 + .012, bottoms[0], .004)
+                assertEquals((792 - 710) / 792.0 + .015, bottoms[1], .006)
+            }
+        } finally { file.delete(); bundle?.delete() }
+    }
+
     @Test fun portionsEditsStayWithTheirProviderAccountAndSubject() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val original = AttendancePortionsStorage.getPortionsConfig(context, "qa-webtop", "Algebra")
