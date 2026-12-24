@@ -5,6 +5,7 @@ import com.feldman.scholix.api.PlatformStorage
 import com.feldman.scholix.api.platforms.OpenAUPlatform
 import com.feldman.scholix.api.platforms.WebtopDownloadedAttachment
 import com.feldman.scholix.openu.OpenUAssignmentParser
+import com.feldman.scholix.openu.OpenUFiles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -148,16 +149,11 @@ internal class OpenUCourseRepository(context: Context, private val platform: Ope
     suspend fun file(courseKey: String, name: String, url: String): WebtopDownloadedAttachment = withContext(Dispatchers.IO) {
         requireResource(courseKey, url)
         require(OpenUCourseParser.documentUrl(url) || OpenUAssignmentParser.fileUrl(url))
-        val folder = File(context.cacheDir, "message_attachments/openu-course-${platform.id}").apply { mkdirs() }
-        val target = File.createTempFile("course-", ".part", folder)
-        try {
-            val mime = platform.assignmentFile(url, target)
-            val safeName = name.substringAfterLast('/').substringAfterLast('\\').replace(Regex("[\\p{Cntrl}:*?\"<>|]"), "_")
-                .take(140).ifBlank { "Course document" }.let { if (mime == "application/pdf" && !it.endsWith(".pdf", true)) "$it.pdf" else it }
-            val complete = File(File(folder, java.util.UUID.randomUUID().toString()).apply { mkdirs() }, safeName)
-            if (!target.renameTo(complete)) { target.copyTo(complete); target.delete() }
-            WebtopDownloadedAttachment(complete, mime)
-        } catch (e: Exception) { target.delete(); throw e }
+        val safeName = name.substringAfterLast('/').substringAfterLast('\\').replace(Regex("[\\p{Cntrl}:*?\"<>|]"), "_")
+            .take(140).ifBlank { "Course document" }
+        OpenUFiles(File(context.cacheDir, "message_attachments/openu-course-${platform.id}")).open(account, url, safeName,
+            named = { type -> if (type == "application/pdf" && !safeName.endsWith(".pdf", true)) "$safeName.pdf" else safeName },
+        ) { target -> platform.assignmentFile(url, target) }
     }
     private fun requireAccount(): OpenAUPlatform = PlatformStorage.loadPlatforms(context).filterIsInstance<OpenAUPlatform>()
         .singleOrNull { it.id == platform.id && it.getUsername() == account }

@@ -120,17 +120,11 @@ internal class OpenUAssignmentsRepository(context: Context, val provider: OpenAU
 
     suspend fun openFile(file: OpenUAssignmentFile): WebtopDownloadedAttachment = withContext(Dispatchers.IO) {
         require(OpenUAssignmentParser.fileUrl(file.url))
-        val folder = File(context.cacheDir, "message_attachments/openu-${provider.id}").apply { mkdirs() }
         val name = file.name.substringAfterLast('/').substringAfterLast('\\')
             .replace(Regex("[\\p{Cntrl}:*?\"<>|]"), "_").take(140).ifBlank { "attachment" }
-        val work = File.createTempFile("download-", ".part", folder)
-        try {
-            val mime = provider.assignmentFile(file.url, work)
-            val complete = File(File(folder, java.util.UUID.randomUUID().toString()).apply { mkdirs() }, name)
-            if (!work.renameTo(complete)) throw IOException("Could not save the attachment.")
-            persistSession()
-            WebtopDownloadedAttachment(complete, mime)
-        } finally { work.delete() }
+        OpenUFiles(File(context.cacheDir, "message_attachments/openu-${provider.id}")).open(provider.getUsername(), file.url, name) { target ->
+            provider.assignmentFile(file.url, target).also { persistSession() }
+        }
     }
 }
 
