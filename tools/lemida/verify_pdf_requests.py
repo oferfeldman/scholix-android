@@ -29,7 +29,7 @@ def script(name, url=origin + "/pluginfile.php/1/questions.pdf", offset=0):
 with sync_playwright() as runtime:
     browser = runtime.chromium.launch()
     page = browser.new_page()
-    payload = b"%PDF-1.7\n" + bytes(range(256)) * 512
+    payload = b"%PDF-1.7\n" + bytes(range(256)) * 5000
 
     def route(request):
         assert request.request.url.startswith(origin + "/"), "No external traffic allowed"
@@ -40,6 +40,8 @@ with sync_playwright() as runtime:
                 <object data='/pluginfile.php/1/questions.pdf'></object></main></body>""", content_type="text/html")
         elif "login.pdf" in request.request.url:
             request.fulfill(body="<html>Sign in</html>", content_type="text/html")
+        elif "slides.pdf" in request.request.url:
+            request.fulfill(body=b"PK slides", content_type="application/octet-stream")
         elif "large.pdf" in request.request.url:
             request.fulfill(body=b"large", content_type="application/pdf", headers={"Content-Length": str(limit + 1)})
         else:
@@ -51,7 +53,7 @@ with sync_playwright() as runtime:
     page.wait_for_function("window.pdf_test.result !== null")
     assert json.loads(page.evaluate(script("poll"))) == {"size": len(payload)}
     actual = b"".join(base64.b64decode(page.evaluate(script("chunk", offset=offset)))
-                      for offset in range(0, len(payload), 32768))
+                      for offset in range(0, len(payload), 524288))
     assert actual == payload
     page.evaluate("history.replaceState(null, '', '/my/?different=1')")
     assert json.loads(page.evaluate(script("poll"))) == {"lost": True}
@@ -64,7 +66,8 @@ with sync_playwright() as runtime:
     assert json.loads(page.evaluate(script("poll"))) == {"size": len(payload)}
     page.evaluate(script("cleanup"))
 
-    for suffix, expected in (("login.pdf", {"verification": True}), ("large.pdf", {"error": True, "oversized": True})):
+    for suffix, expected in (("login.pdf", {"verification": True}), ("large.pdf", {"error": True, "oversized": True}),
+                             ("slides.pdf", {"notPdf": True})):
         assert page.evaluate(script("start", url=origin + "/pluginfile.php/1/" + suffix))
         page.wait_for_function("window.pdf_test.result !== null")
         assert json.loads(page.evaluate(script("poll"))) == expected

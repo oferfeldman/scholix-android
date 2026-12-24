@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.webkit.WebView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -25,10 +26,11 @@ data class LemidaSnapshot(val homework: List<Homework> = emptyList(), val course
     /** Due times Lemida's own timeline states, by activity; null until it has been read once. */
     val timeline: Map<String, Long>? = null)
 
-class LemidaRepository internal constructor(context: Context, preferencesName: String,
+class LemidaRepository internal constructor(context: Context, private val preferencesName: String,
+    private val keepBrowserMs: Long = 0,
     private val browserFactory: (Context, String?, WebView?) -> LemidaTransport) {
     constructor(context: Context, preferencesName: String = "lemida_sync") :
-        this(context, preferencesName, { owner, agent, view -> LemidaBrowser(owner, agent, view) })
+        this(context, preferencesName, KEEP_BROWSER_MS, { owner, agent, view -> LemidaBrowser(owner, agent, view) })
     val syncing get() = syncState.asStateFlow()
     private val prefs = context.applicationContext.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
     private val appContext = context.applicationContext
@@ -72,22 +74,10 @@ class LemidaRepository internal constructor(context: Context, preferencesName: S
     suspend fun detail(item: Homework): HomeworkDetail = mutex.withLock {
         withContext(Dispatchers.IO) {
             val browser = withContext(Dispatchers.Main) { browserFactory(appContext, prefs.getString("user_agent", null), null) }
+            var reuse = false
             try {
                 browser.prepare()
-                fun requireAccount(html: String) {
-                    if (!LemidaParser.authenticated(html)) throw LemidaSessionExpired()
-                    check(LemidaParser.config(html, "userId") == prefs.getString("user_id", null)) {
-                        "The signed-in account changed. Refresh your assignments list first."
-                    }
-                }
-                val html = try {
-                    browser.getEarly(item.url).also(::requireAccount)
-                } catch (error: LemidaSessionExpired) {
-                    if (error is LemidaVerificationRequired) throw error
-                    // Only the dashboard follows the observed university SSO entry.
-                    requireAccount(browser.getEarly("${LemidaParser.BASE}/my/"))
-                    browser.get(item.url).also(::requireAccount)
-                }
+                val html = readSignedIn(browser, item.url)
                 val result = LemidaParser.detail(html)
                 val items = cached().map { cached ->
                     if (cached.id == item.id && result.dates.isNotBlank()) cached.copy(dates = result.dates) else cached
@@ -97,56 +87,145 @@ class LemidaRepository internal constructor(context: Context, preferencesName: S
                     .putBoolean("needs_login", false).putBoolean("login_notified", false)
                 if (needsLogin()) editor.putString("status", "Connected to Lemida. Refresh to update all assignments.")
                 check(editor.commit()) { "Could not save assignment details." }
+                reuse = result.pdfs.isNotEmpty()
                 result
             } catch (e: LemidaSessionExpired) {
                 prefs.edit().putBoolean("needs_login", true).putString("status", e.message).commit()
                 throw e
-            } finally { browser.close() }
+            } finally { if (reuse) release(browser) else browser.close() }
         }
     }
 
-    suspend fun openPdf(item: Homework, pdf: LemidaPdf): java.io.File = mutex.withLock {
-        withContext(Dispatchers.IO) {
-            require(LemidaPdf.allowedUrl(pdf.url) && cachedDetail(item)?.pdfs?.contains(pdf) == true) { "Refresh this assignment before opening its attachment." }
-            val directory = java.io.File(appContext.cacheDir, "lemida-pdf").apply { mkdirs() }
-            // Previews are temporary; bound leftovers from interrupted processes.
-            directory.listFiles()?.filter { it.name.startsWith("attachment-") && it.extension == "pdf" }
-                ?.sortedByDescending { it.lastModified() }?.drop(4)?.forEach { it.delete() }
-            val file = java.io.File.createTempFile("attachment-", ".pdf", directory)
-            val browser = withContext(Dispatchers.Main) { browserFactory(appContext, prefs.getString("user_agent", null), null) }
-            var complete = false
-            try {
-                browser.prepare()
-                val page = browser.get("${LemidaParser.BASE}/my/")
-                if (!LemidaParser.authenticated(page)) throw LemidaSessionExpired()
-                check(LemidaParser.config(page, "userId") == prefs.getString("user_id", null)) { "The signed-in account changed. Refresh your assignments list first." }
-                browser.downloadPdf(pdf.url, file)
-                LemidaPdf.requireFile(file)
-                complete = true
-                file
-            } catch (e: LemidaSessionExpired) {
-                prefs.edit().putBoolean("needs_login", true).putString("status", e.message).commit()
-                throw e
-            } finally {
-                if (!complete) file.delete()
-                browser.close()
+    /** Reads [url] in a browser of the saved account, going through Lemida's dashboard only when it must sign in again. */
+    private suspend fun readSignedIn(browser: LemidaTransport, url: String): String {
+        fun requireAccount(html: String) {
+            if (!LemidaParser.authenticated(html)) throw LemidaSessionExpired()
+            check(LemidaParser.config(html, "userId") == prefs.getString("user_id", null)) {
+                "The signed-in account changed. Refresh your assignments list first."
             }
         }
+        return try {
+            browser.getEarly(url).also(::requireAccount)
+        } catch (error: LemidaSessionExpired) {
+            if (error is LemidaVerificationRequired) throw error
+            // Only the dashboard follows the observed university SSO entry.
+            requireAccount(browser.getEarly("${LemidaParser.BASE}/my/"))
+            browser.get(url).also(::requireAccount)
+        }
+    }
+
+    private val files = LemidaFiles(java.io.File(appContext.cacheDir, "lemida-files"))
+    private fun account() = prefs.getString("user_id", "").orEmpty()
+
+    /** An assignment's PDF: the saved copy at once when there is one, otherwise downloaded. */
+    suspend fun openPdf(item: Homework, pdf: LemidaPdf): java.io.File = withContext(Dispatchers.IO) {
+        require(LemidaPdf.allowedUrl(pdf.url) && cachedDetail(item)?.pdfs?.contains(pdf) == true) { "Refresh this assignment before opening its attachment." }
+        file(pdf.url)
+    }
+
+    /** Downloads the PDFs of an assignment just opened, so that tapping one is instant. Gives way to a tap. */
+    suspend fun prefetch(item: Homework) = withContext(Dispatchers.IO) {
+        val network = appContext.getSystemService(android.net.ConnectivityManager::class.java)
+        if (network == null || network.isActiveNetworkMetered) return@withContext
+        cachedDetail(item)?.pdfs.orEmpty().filter { LemidaPdf.allowedUrl(it.url) }.take(5).forEach { pdf ->
+            try { if (files.find(account(), pdf.url) == null && waiting.get() == 0) download(pdf.url, evenIfSaved = false) }
+            catch (e: CancellationException) { throw e }
+            // Opening the file asks again and says what went wrong.
+            catch (_: LemidaSessionExpired) { return@withContext }
+            catch (_: Exception) { }
+        }
+    }
+
+    /** A newer version of a saved file last checked a while ago, or null when it is unchanged or can't be checked. */
+    suspend fun newerFile(url: String, shown: java.io.File): java.io.File? = withContext(Dispatchers.IO) {
+        if (!LemidaPdf.allowedUrl(url) || !files.old(shown) || needsLogin()) return@withContext null
+        try { download(url, evenIfSaved = true).takeIf { it != shown } }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { null }
+    }
+
+    private suspend fun file(url: String): java.io.File {
+        files.find(account(), url)?.let { return it }
+        waiting.incrementAndGet()
+        try { return download(url, evenIfSaved = false) } finally { waiting.decrementAndGet() }
+    }
+
+    private suspend fun download(url: String, evenIfSaved: Boolean): java.io.File = fileMutex.withLock {
+        val account = account()
+        // Another tap, or the download started with the page, may have fetched it meanwhile.
+        if (!evenIfSaved) files.find(account, url)?.let { return@withLock it }
+        if (url in notPdf) throw LemidaNotPdf()
+        // Where earlier versions kept one-time copies.
+        java.io.File(appContext.cacheDir, "lemida-pdf").listFiles()
+            ?.filter { it.name.startsWith("attachment-") || it.name.startsWith("material-") }?.forEach { it.delete() }
+        val target = files.begin(account)
+        try {
+            if (!downloadInOpenBrowser(url, target)) mutex.withLock {
+                check(account() == account) { "The signed-in account changed. Refresh your assignments list first." }
+                try { signedIn(early = true) { it.downloadPdf(url, target) } }
+                // A page answered early can still move on, for the site's own browser check.
+                catch (e: LemidaNavigated) { signedIn { it.downloadPdf(url, target) } }
+            }
+            files.keep(account, url, target)
+        } catch (e: LemidaNotPdf) {
+            notPdf += url
+            throw e
+        } finally { target.delete() }
+    }
+
+    /**
+     * Uses the browser left open by the last read, if any. It never signs in, so it doesn't have to wait
+     * for an update in progress. False when the file needs a new browser.
+     */
+    private suspend fun downloadInOpenBrowser(url: String, target: java.io.File): Boolean {
+        val browser = takeOpen() ?: return false
+        var reuse = false
+        return try {
+            browser.downloadPdf(url, target)
+            reuse = true
+            true
+        } catch (e: LemidaNotPdf) { reuse = true; throw e }
+        catch (e: LemidaSessionExpired) { false }
+        catch (e: LemidaNavigated) { false }
+        finally { if (reuse) release(browser) else browser.close() }
+    }
+
+    private fun openKey() = "$preferencesName:${account()}"
+    private suspend fun takeOpen(): LemidaTransport? {
+        val open = openBrowser.getAndSet(null) ?: return null
+        open.expiry.cancel()
+        if (open.key == openKey()) return open.browser
+        open.browser.close()
+        return null
+    }
+
+    /** Leaves a signed-in browser open for a short while: the next file then starts downloading at once. */
+    private suspend fun release(browser: LemidaTransport) = withContext(kotlinx.coroutines.NonCancellable) {
+        if (keepBrowserMs <= 0) { browser.close(); return@withContext }
+        lateinit var open: OpenBrowser
+        val expiry = openScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            kotlinx.coroutines.delay(keepBrowserMs)
+            if (openBrowser.compareAndSet(open, null)) browser.close()
+        }
+        open = OpenBrowser(openKey(), browser, expiry)
+        openBrowser.getAndSet(open)?.let { it.expiry.cancel(); it.browser.close() }
+        expiry.start()
     }
 
     /** Runs [block] in a signed-in Lemida browser of the saved account. Call under [mutex]. */
-    private suspend fun <T> signedIn(block: suspend (LemidaTransport) -> T): T = withContext(Dispatchers.IO) {
+    private suspend fun <T> signedIn(early: Boolean = false, block: suspend (LemidaTransport) -> T): T = withContext(Dispatchers.IO) {
         val browser = withContext(Dispatchers.Main) { browserFactory(appContext, prefs.getString("user_agent", null), null) }
+        var reuse = false
         try {
             browser.prepare()
-            val page = browser.get("${LemidaParser.BASE}/my/")
+            val page = if (early) browser.getEarly("${LemidaParser.BASE}/my/") else browser.get("${LemidaParser.BASE}/my/")
             if (!LemidaParser.authenticated(page)) throw LemidaSessionExpired()
             check(LemidaParser.config(page, "userId") == prefs.getString("user_id", null)) { "The signed-in account changed. Refresh Lemida first." }
-            block(browser)
+            try { block(browser).also { reuse = true } } catch (e: LemidaNotPdf) { reuse = true; throw e }
         } catch (e: LemidaSessionExpired) {
             prefs.edit().putBoolean("needs_login", true).putString("status", e.message).commit()
             throw e
-        } finally { browser.close() }
+        } finally { if (reuse) release(browser) else browser.close() }
     }
 
     private fun knownFile(material: LemidaMaterial): Boolean = material.type == "resource" && LemidaPdf.allowedUrl(material.url) &&
@@ -154,22 +233,10 @@ class LemidaRepository internal constructor(context: Context, preferencesName: S
             cachedMaterials().any { it.type == "folder" && material.id.startsWith("${it.id}/") &&
                 cachedFolder(it)?.any { file -> file.id == material.id && file.url == material.url } == true })
 
-    /** Downloads posted course material that is a PDF; anything else opens on Lemida instead. */
-    suspend fun openMaterial(material: LemidaMaterial): java.io.File = mutex.withLock {
-        withContext(Dispatchers.IO) {
-            require(knownFile(material)) { "Refresh Lemida before opening this file." }
-            val directory = java.io.File(appContext.cacheDir, "lemida-pdf").apply { mkdirs() }
-            directory.listFiles()?.filter { it.name.startsWith("material-") && it.extension == "pdf" }
-                ?.sortedByDescending { it.lastModified() }?.drop(4)?.forEach { it.delete() }
-            val file = java.io.File.createTempFile("material-", ".pdf", directory)
-            var complete = false
-            try {
-                signedIn { it.downloadPdf(material.url, file) }
-                LemidaPdf.requireFile(file)
-                complete = true
-                file
-            } finally { if (!complete) file.delete() }
-        }
+    /** Posted course material that is a PDF, from the saved copy when there is one; anything else opens on Lemida instead. */
+    suspend fun openMaterial(material: LemidaMaterial): java.io.File = withContext(Dispatchers.IO) {
+        require(knownFile(material)) { "Refresh Lemida before opening this file." }
+        file(material.url)
     }
 
     private fun folderKey(folder: LemidaMaterial) = "folder:${prefs.getString("user_id", "")}:${folder.id}"
@@ -182,7 +249,17 @@ class LemidaRepository internal constructor(context: Context, preferencesName: S
     suspend fun folder(folder: LemidaMaterial): List<LemidaMaterial> = mutex.withLock {
         require(folder.type == "folder" && cachedMaterials().any { it.id == folder.id && it.url == folder.url }) {
             "Refresh Lemida before opening this folder." }
-        val files = signedIn { LemidaFolder.files(it.get(folder.url), folder) }
+        val files = withContext(Dispatchers.IO) {
+            val browser = withContext(Dispatchers.Main) { browserFactory(appContext, prefs.getString("user_agent", null), null) }
+            var reuse = false
+            try {
+                browser.prepare()
+                LemidaFolder.files(readSignedIn(browser, folder.url), folder).also { reuse = it.isNotEmpty() }
+            } catch (e: LemidaSessionExpired) {
+                prefs.edit().putBoolean("needs_login", true).putString("status", e.message).commit()
+                throw e
+            } finally { if (reuse) release(browser) else browser.close() }
+        }
         withContext(Dispatchers.IO) {
             check(prefs.edit().putString(folderKey(folder), LemidaMaterial.encode(files)).commit()) { "Could not save the folder." }
         }
@@ -217,6 +294,8 @@ class LemidaRepository internal constructor(context: Context, preferencesName: S
     /** Returns the account of the successfully committed snapshot, for guarded alert delivery. */
     suspend fun sync(view: WebView? = null): String = mutex.withLock {
         syncState.value = true
+        // A sign-in on screen may change the account a browser left open belongs to.
+        if (view != null) openBrowser.getAndSet(null)?.let { it.expiry.cancel(); it.browser.close() }
         try {
             withContext(Dispatchers.IO) {
                 val browser = withContext(Dispatchers.Main) { browserFactory(appContext, prefs.getString("user_agent", null), view) }
@@ -350,7 +429,16 @@ class LemidaRepository internal constructor(context: Context, preferencesName: S
     }
 
     companion object {
+        private const val KEEP_BROWSER_MS = 60_000L
         private val mutex = Mutex()
+        /** One file at a time, apart from [mutex] so a file need not wait for an update. Taken before [mutex], never after. */
+        private val fileMutex = Mutex()
+        private val waiting = java.util.concurrent.atomic.AtomicInteger()
+        /** Files found not to be PDFs since the app started: slides and the like, which open on Lemida. */
+        private val notPdf: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+        private class OpenBrowser(val key: String, val browser: LemidaTransport, val expiry: kotlinx.coroutines.Job)
+        private val openBrowser = java.util.concurrent.atomic.AtomicReference<OpenBrowser?>()
+        private val openScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
         private val syncState = MutableStateFlow(false)
         private val decodedHomework = LastDecoded(LemidaParser::decode)
         private val decodedCourses = LastDecoded { raw: String -> LemidaCourse.decode(raw).sortedBy { it.name } }

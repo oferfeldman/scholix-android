@@ -51,6 +51,6 @@ internal fun LemidaPdfScreen(file: java.io.File, name: String, material: LemidaM
     }) { padding ->
         com.feldman.scholix.drive.DrivePdfReader(file,
             Modifier.fillMaxSize().padding(padding).padding(horizontal = 12.dp).padding(bottom = 80.dp),
-            errorMessage = "This PDF could not be displayed. Go back and try opening it again.")
+            errorMessage = "This PDF could not be displayed. Go back and try opening it again.", document = material?.url ?: file)
     }
 }

@@ -4,6 +4,8 @@ import org.json.JSONObject
 
 /** Bounded same-origin PDF fetch; small chunks cross the WebView bridge instead of one large data URL. */
 internal object LemidaPdfScript {
+    /** Bytes per [chunk] call; the script below states the same number. */
+    const val CHUNK = 524288
     fun start(slot: String, url: String) = """(() => {
         if (location.origin !== '${LemidaParser.BASE}' || new URL(${JSONObject.quote(url)}).origin !== location.origin) return false;
         const state = {controller:new AbortController(), owner:location.href, result:null, bytes:null};
@@ -33,6 +35,10 @@ internal object LemidaPdfScript {
             const reader = r.body.getReader(), chunks = []; let size = 0;
             while (true) {
               const next = await reader.read(); if (next.done) break;
+              // Slides and documents are not worth downloading whole only to be refused.
+              if (size === 0 && next.value.length >= 5 && String.fromCharCode(...next.value.subarray(0, 5)) !== '%PDF-') {
+                await reader.cancel(); state.result = {notPdf:true}; return;
+              }
               size += next.value.length;
               if (size > ${LemidaPdf.MAX_BYTES}) { await reader.cancel(); throw new Error('size'); }
               chunks.push(next.value);
@@ -40,7 +46,7 @@ internal object LemidaPdfScript {
             const bytes = new Uint8Array(size); let offset = 0;
             for (const chunk of chunks) {bytes.set(chunk, offset); offset += chunk.length;}
             state.bytes = bytes; state.result = {size};
-          } catch (e) {state.result = {error:true, oversized:e.message === 'size'};}
+          } catch (e) {state.result = e.message === 'resource' ? {notPdf:true} : {error:true, oversized:e.message === 'size'};}
         })(); return true;
     })()"""
     fun poll(slot: String) = """JSON.stringify(location.origin !== '${LemidaParser.BASE}' ? {verification:true} :
@@ -48,6 +54,9 @@ internal object LemidaPdfScript {
     fun chunk(slot: String, offset: Int) = """(() => {
         const state = window['$slot'];
         if (location.origin !== '${LemidaParser.BASE}' || !state || state.owner !== location.href || !state.bytes) return null;
-        return btoa(String.fromCharCode(...state.bytes.subarray($offset, $offset + 32768)));
+        const part = state.bytes.subarray($offset, $offset + 524288);
+        // Spreading much more than this at once overflows the call.
+        let text = ''; for (let i = 0; i < part.length; i += 32768) text += String.fromCharCode(...part.subarray(i, i + 32768));
+        return btoa(text);
     })()"""
 }

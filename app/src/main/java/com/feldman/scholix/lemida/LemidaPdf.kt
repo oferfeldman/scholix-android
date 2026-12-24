@@ -4,6 +4,12 @@ import java.net.URI
 import java.io.File
 import java.io.IOException
 
+/** Lemida answered with something other than a PDF, such as slides. */
+class LemidaNotPdf : IOException("Lemida did not return a PDF. Reconnect and try again.")
+
+/** The page a download ran in moved on; the download can be started again from the finished page. */
+internal class LemidaNavigated : IOException("Lemida navigated while opening the PDF. Try again.")
+
 data class LemidaPdf(val name: String, val url: String) {
     fun downloadName(): String {
         val base = name.substringAfterLast('/').substringAfterLast('\\')
@@ -32,7 +38,7 @@ data class LemidaPdf(val name: String, val url: String) {
             if (file.length() !in 5L..MAX_BYTES.toLong()) throw IOException("The PDF is empty or exceeds the 60 MB limit.")
             val header = ByteArray(5)
             file.inputStream().use { if (it.read(header) != 5 || !header.contentEquals("%PDF-".toByteArray()))
-                throw IOException("Lemida did not return a PDF. Reconnect and try again.") }
+                throw LemidaNotPdf() }
         }
     }
 }

@@ -23,7 +23,7 @@ import java.io.IOException
 @Config(sdk = [37])
 @OptIn(ExperimentalCoroutinesApi::class)
 class LemidaPdfBrowserTest {
-    private val bytes = "%PDF-1.7\n".toByteArray() + ByteArray(70_000) { (it % 256).toByte() }
+    private val bytes = "%PDF-1.7\n".toByteArray() + ByteArray(1_200_000) { (it % 256).toByte() }
     private var response = JSONObject().put("size", bytes.size).toString()
     private var shortChunk = false
     private var cleaned = false
@@ -36,7 +36,7 @@ class LemidaPdfBrowserTest {
                 "JSON.stringify" in script -> JSONObject.quote(response)
                 "state.bytes.subarray" in script -> {
                     val offset = Regex("subarray\\((\\d+),").find(script)!!.groupValues[1].toInt()
-                    val chunk = if (shortChunk) byteArrayOf(1) else bytes.copyOfRange(offset, minOf(offset + 32768, bytes.size))
+                    val chunk = if (shortChunk) byteArrayOf(1) else bytes.copyOfRange(offset, minOf(offset + LemidaPdfScript.CHUNK, bytes.size))
                     JSONObject.quote(Base64.encodeToString(chunk, Base64.NO_WRAP))
                 }
                 else -> error("Unexpected script")

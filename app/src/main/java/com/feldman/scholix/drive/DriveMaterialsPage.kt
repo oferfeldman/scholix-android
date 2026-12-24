@@ -3,9 +3,7 @@ package com.feldman.scholix.drive
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.pdf.PdfRenderer
 import android.net.Uri
-import android.os.ParcelFileDescriptor
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -278,47 +276,51 @@ fun DriveMaterialsPage(searchQuery: String = "") {
 
 @Composable
 internal fun DrivePdfReader(file: File, modifier: Modifier = Modifier,
-    errorMessage: String = "This PDF cannot be displayed here. Try opening it in Google Drive.") {
-    var page by remember(file) { mutableIntStateOf(0) }
-    var count by remember(file) { mutableIntStateOf(0) }
-    var bitmap by remember(file) { mutableStateOf<Bitmap?>(null) }
-    var error by remember(file) { mutableStateOf("") }
-    var zoom by remember(file, page) { mutableFloatStateOf(1f) }
-    var offset by remember(file, page) { mutableStateOf(Offset.Zero) }
-    var fit by remember(file) {mutableStateOf(ReaderFit.Page)}
-    var fitRequest by remember(file) {mutableIntStateOf(0)}
+    errorMessage: String = "This PDF cannot be displayed here. Try opening it in Google Drive.",
+    /** What is being read: a newer copy of the same document keeps the page it was on. */
+    document: Any = file) {
+    var page by remember(document) { mutableIntStateOf(0) }
+    var pages by remember(document) { mutableStateOf<PdfPages?>(null) }
+    var bitmap by remember(document) { mutableStateOf<Bitmap?>(null) }
+    var error by remember(document) { mutableStateOf("") }
+    val count = pages?.count ?: 0
+    var zoom by remember(document, page) { mutableFloatStateOf(1f) }
+    var offset by remember(document, page) { mutableStateOf(Offset.Zero) }
+    var fit by remember(document) {mutableStateOf(ReaderFit.Page)}
+    var fitRequest by remember(document) {mutableIntStateOf(0)}
     val transform = rememberTransformableState { scale, pan, _ ->
         zoom = (zoom * scale).coerceIn(1f, 5f)
         offset = if (zoom == 1f) Offset.Zero else Offset(
             (offset.x + pan.x).coerceIn(-1800f, 1800f), (offset.y + pan.y).coerceIn(-1800f, 1800f))
     }
-    LaunchedEffect(file, page) {
-        error = ""
-        var rendered: Bitmap? = null
+    LaunchedEffect(file) {
+        var opened: PdfPages? = null
         try {
-            val result = withContext(Dispatchers.IO) {
-                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
-                    PdfRenderer(descriptor).use { renderer ->
-                        renderer.openPage(page).use { source ->
-                            val scale = 1800.0 / maxOf(source.width, source.height)
-                            val image = Bitmap.createBitmap(maxOf(1, (source.width * scale).toInt()),
-                                maxOf(1, (source.height * scale).toInt()), Bitmap.Config.ARGB_8888)
-                            rendered = image
-                            image.eraseColor(android.graphics.Color.WHITE)
-                            source.render(image, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            image to renderer.pageCount
-                        }
-                    }
-                }
-            }
-            bitmap = result.first; count = result.second; rendered = null
-        } catch (e: Exception) {
-            rendered?.recycle()
-            if (e is CancellationException) throw e
-            error = errorMessage
+            withContext(Dispatchers.IO) { opened = PdfPages(file) }
+            page = page.coerceIn(0, maxOf(0, opened!!.count - 1))
+            pages = opened
+            kotlinx.coroutines.awaitCancellation()
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { error = errorMessage }
+        finally {
+            // Closing waits for a page being drawn, so never on the main thread.
+            opened?.let { withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { it.close() } }
         }
     }
-    DisposableEffect(bitmap) { val current = bitmap; onDispose { current?.recycle() } }
+    LaunchedEffect(pages, page) {
+        val current = pages ?: return@LaunchedEffect
+        error = ""
+        try {
+            val image = current.ready(page) ?: withContext(Dispatchers.IO) { current.draw(page) }
+            if (image == null) return@LaunchedEffect
+            bitmap = image
+            // The next page first: that is where reading goes.
+            withContext(Dispatchers.IO) {
+                for (near in listOf(page + 1, page - 1)) { kotlinx.coroutines.yield(); current.draw(near) }
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { if (current.ready(page) == null) error = errorMessage }
+    }
     Column(modifier) {
         if (error.isNotEmpty()) Text(error)
         bitmap?.let { image ->

@@ -207,17 +207,34 @@ class DriveRepository private constructor(private val context: Context) {
         offlineFile(item).delete()
         publish(mutable.value.copy(offline = mutable.value.offline.filterNot { it.effectiveId == item.effectiveId }))
     } }
-    suspend fun preview(item: DriveItem): File = mutex.withLock {withContext(Dispatchers.IO) {
-        if (offlineFile(item).isFile) return@withContext offlineFile(item)
+    /** A file already here: saved offline, or previewed before and not changed since. */
+    private fun previewed(item: DriveItem): File? {
+        offlineFile(item).takeIf { it.isFile }?.let { return it }
+        val target = File(context.cacheDir, "drive-preview/${hash(item.effectiveId)}.pdf")
+        val version=File(target.parentFile,target.name+".version")
+        return target.takeIf { runCatching { it.isFile && version.isFile &&
+            version.readText()=="${item.modified}:${it.length()}" }.getOrDefault(false) }?.also {it.setLastModified(System.currentTimeMillis())}
+    }
+    suspend fun preview(item: DriveItem): File {
+        // Never behind a folder refresh or a download when the file is already here.
+        withContext(Dispatchers.IO) {previewed(item)}?.let {return it}
+        return downloadPreview(item)
+    }
+    private suspend fun downloadPreview(item: DriveItem): File = mutex.withLock {withContext(Dispatchers.IO) {
+        previewed(item)?.let {return@withContext it}
         require(item.pdf) { "Open this file in Google Drive." }
         val target = File(context.cacheDir, "drive-preview/${hash(item.effectiveId)}.pdf")
         val version=File(target.parentFile,target.name+".version")
-        if(target.isFile && version.isFile && version.readText()=="${item.modified}:${target.length()}")return@withContext target
         authorized { api.download(it, item, target) }
         version.writeText("${item.modified}:${target.length()}")
         withContext(Dispatchers.IO) {
-            // Keep only the current online preview; offline copies are managed separately.
-            target.parentFile!!.listFiles()?.filter { it.isFile && it != target && it!=version }?.forEach { it.delete() }
+            // Recent previews open again at once, up to a limit; offline copies are managed separately.
+            var total=target.length()
+            target.parentFile!!.listFiles()?.filter { it.isFile && it != target && it.extension=="pdf" }
+                ?.sortedByDescending {it.lastModified()}?.forEach {
+                    total+=it.length()
+                    if(total>PREVIEW_LIMIT) {total-=it.length();File(it.parentFile,it.name+".version").delete();it.delete()}
+                }
         }
         target
     }}
@@ -234,6 +251,7 @@ class DriveRepository private constructor(private val context: Context) {
         target
     } }
     companion object {
+        private const val PREVIEW_LIMIT=200L*1024*1024
         @Volatile private var instance: DriveRepository? = null
         fun get(context: Context): DriveRepository = instance ?: synchronized(this) {
             instance ?: DriveRepository(context.applicationContext).also { instance = it }

@@ -197,7 +197,12 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
     // Headings and sections the user opened or folded, against how each starts out.
     var flipped by rememberSaveable { mutableStateOf(listOf<String>()) }
     fun flip(key: String) { flipped = if (key in flipped) flipped - key else flipped + key }
-    DisposableEffect(materialFile) { val file = materialFile; onDispose { file?.delete() } }
+    // A saved copy opens at once; one saved a while ago is then compared with Lemida.
+    LaunchedEffect(materialFile) {
+        val shown = materialFile ?: return@LaunchedEffect
+        val url = openMaterialItem?.url ?: return@LaunchedEffect
+        repo.newerFile(url, shown)?.let { if (materialFile == shown) materialFile = it }
+    }
     fun openMaterial(material: LemidaMaterial) {
         // Assignments, quizzes and other work listed in a course open their Scholix details.
         homework.firstOrNull { it.id == material.id && LemidaActivities.hasDetailPage(it.type) }?.let { work ->
@@ -213,7 +218,7 @@ internal fun LemidaPageContent(repo: LemidaRepository, searchQuery: String = "",
         if (openingMaterial != null) return
         materialScope.launch {
             openingMaterial = material.id; materialError = null
-            try { materialFile = repo.openMaterial(material); materialName = material.title; openMaterialItem = material }
+            try { val file = repo.openMaterial(material); materialName = material.title; openMaterialItem = material; materialFile = file }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: LemidaSessionExpired) { materialError = e.message ?: "Sign in to Lemida again to open this file." }
             // Slides and documents aren't PDFs; Lemida's own page offers them.
@@ -705,13 +710,22 @@ internal fun LemidaHomeworkDetail(item: Homework, repo: LemidaRepository, accoun
     var retry by remember(item.id) { mutableIntStateOf(0) }
     var pdfFile by remember(item.id) { mutableStateOf<java.io.File?>(null) }
     var pdfName by remember(item.id) { mutableStateOf("") }
+    var pdfUrl by remember(item.id) { mutableStateOf("") }
     var openingPdf by remember(item.id) { mutableStateOf<String?>(null) }
     var pdfError by remember(item.id) { mutableStateOf<String?>(null) }
     val pdfScope = rememberCoroutineScope()
     val context = LocalContext.current
     val downloadMessages = remember(item.id) { SnackbarHostState() }
     var savingPdf by remember(item.id) { mutableStateOf(false) }
-    DisposableEffect(pdfFile) { val file = pdfFile; onDispose { file?.delete() } }
+    LaunchedEffect(pdfFile) {
+        val shown = pdfFile ?: return@LaunchedEffect
+        repo.newerFile(pdfUrl, shown)?.let {
+            if (pdfFile == shown) {
+                pdfFile = it
+                pdfScope.launch { downloadMessages.showSnackbar("Updated to the newer version on Lemida") }
+            }
+        }
+    }
     LaunchedEffect(item.id, retry) {
         // A posted exercise file or link has no instructions page to read; it opens on Lemida.
         if (!LemidaActivities.hasDetailPage(item.type)) { loading = false; return@LaunchedEffect }
@@ -725,6 +739,7 @@ internal fun LemidaHomeworkDetail(item: Homework, repo: LemidaRepository, accoun
             requiresSignIn = e is LemidaSessionExpired
         }
         finally { loading = false }
+        if (error == null) repo.prefetch(item)
     }
     pdfFile?.let { file ->
         BackHandler { pdfFile = null }
@@ -746,7 +761,7 @@ internal fun LemidaHomeworkDetail(item: Homework, repo: LemidaRepository, accoun
         }) { padding ->
             com.feldman.scholix.drive.DrivePdfReader(file,
                 Modifier.fillMaxSize().padding(padding).padding(horizontal = 12.dp).padding(bottom = 80.dp),
-                errorMessage = "This PDF could not be displayed. Go back and try opening it again.")
+                errorMessage = "This PDF could not be displayed. Go back and try opening it again.", document = pdfUrl)
         }
         return
     }
@@ -799,7 +814,7 @@ internal fun LemidaHomeworkDetail(item: Homework, repo: LemidaRepository, accoun
                         icon = painterResource(R.drawable.ic_docs), onClick = {
                             if (openingPdf == null) pdfScope.launch {
                                 openingPdf = pdf.url; pdfError = null
-                                try { pdfFile = repo.openPdf(item, pdf); pdfName = pdf.name }
+                                try { val file = repo.openPdf(item, pdf); pdfName = pdf.name; pdfUrl = pdf.url; pdfFile = file }
                                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
                                 catch (e: Exception) {
                                     pdfError = e.message ?: "Could not open the PDF. Try again."

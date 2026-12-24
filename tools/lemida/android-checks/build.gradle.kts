@@ -3,6 +3,7 @@ import org.gradle.api.file.DirectoryProperty
 plugins {
     id("com.android.library")
     alias(libs.plugins.kotlin.android) apply false
+    alias(libs.plugins.kotlin.compose)
 }
 
 // AGP's source-directory API has no include/exclude filter. Sync unmodified files
@@ -15,7 +16,11 @@ val mainSources = tasks.register<CheckSourceSync>("prepareLemidaSources") {
     into(outputDirectory)
     from("../../../app/src/main/java") {
         include("com/feldman/scholix/lemida/*.kt")
-        exclude("com/feldman/scholix/lemida/LemidaPage.kt")
+        include("com/feldman/scholix/sms/*.kt")
+        // Screens, and what links them to the rest of the app, need the whole app to compile.
+        exclude { file -> !file.isDirectory && "/lemida/" in file.path && Regex("import (androidx\\.compose|com\\.feldman\\.scholix\\.(studies|ui|pages|drive))")
+            .containsMatchIn(file.file.readText()) }
+        exclude("com/feldman/scholix/lemida/SavedHomeworkExport.kt")
     }
     from("src/fixture/kotlin")
 }
@@ -50,7 +55,6 @@ android {
     testOptions { unitTests.isIncludeAndroidResources = true }
     sourceSets {
         getByName("test") {
-            kotlin.directories += "../../../app/src/test/java/com/feldman/scholix/lemida"
             kotlin.directories += browserTests.get().outputDirectory.get().asFile.path
         }
     }
@@ -87,6 +91,10 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.jsoup)
     implementation(smsDependency)
+    implementation(libs.androidx.webkit)
+    // For the forwarded-code watcher, which sits in the same file as a small composable.
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.ui)
     testImplementation(libs.junit)
     testImplementation("org.json:json:20240303")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")

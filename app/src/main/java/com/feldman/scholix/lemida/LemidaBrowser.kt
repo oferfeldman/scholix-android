@@ -221,10 +221,11 @@ internal class LemidaBrowser(context: Context, agent: String?, supplied: WebView
                 while (true) {
                     val value = JSONTokener(evaluate(LemidaPdfScript.poll(slot))).nextValue() as? String
                     if (value != null && value != "null") { result = JSONObject(value); break }
-                    delay(250)
+                    delay(40)
                 }
                 if (result.optBoolean("verification")) throw LemidaSessionExpired()
-                if (result.optBoolean("lost")) throw IOException("Lemida navigated while opening the PDF. Try again.")
+                if (result.optBoolean("lost")) throw LemidaNavigated()
+                if (result.optBoolean("notPdf")) throw LemidaNotPdf()
                 if (result.optBoolean("error")) throw IOException(if (result.optBoolean("oversized")) "This PDF exceeds the 60 MB limit." else "The PDF could not download. Try again.")
                 val size = result.getInt("size")
                 if (size !in 5..LemidaPdf.MAX_BYTES) throw IOException("The PDF is empty or too large.")
@@ -232,9 +233,9 @@ internal class LemidaBrowser(context: Context, agent: String?, supplied: WebView
                     var offset = 0
                     while (offset < size) {
                         val raw = JSONTokener(evaluate(LemidaPdfScript.chunk(slot, offset))).nextValue() as? String
-                            ?: throw IOException("The PDF download was interrupted.")
+                            ?: throw LemidaNavigated()
                         val bytes = android.util.Base64.decode(raw, android.util.Base64.DEFAULT)
-                        if (bytes.size != minOf(32768, size - offset)) throw IOException("The PDF download was incomplete.")
+                        if (bytes.size != minOf(LemidaPdfScript.CHUNK, size - offset)) throw IOException("The PDF download was incomplete.")
                         output.write(bytes); offset += bytes.size
                     }
                 }
