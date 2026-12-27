@@ -9,6 +9,11 @@ internal class LemidaMfaState {
     val alternativeClicked get() = alternativeSteps >= MAX_ALTERNATIVE_STEPS
     var smsSelected = false
         private set
+    /** An authenticator-app code was chosen; its one automatic submission is separate from a text's. */
+    var appSelected = false
+        private set
+    var appSubmittedAt: Long? = null
+        private set
     var submitted = false
         private set
     private var started: Long? = null
@@ -32,6 +37,24 @@ internal class LemidaMfaState {
         smsSelected = true
         alternativeSteps = MAX_ALTERNATIVE_STEPS
         if (started == null) started = now
+        return true
+    }
+
+    fun prepareApp(): Boolean {
+        if (appSelected) return false
+        appSelected = true
+        alternativeSteps = MAX_ALTERNATIVE_STEPS
+        return true
+    }
+
+    /** A choice whose click certainly did not happen can be made again. */
+    fun undoApp() { if (appSubmittedAt == null) appSelected = false }
+
+    /** Recorded before the page can submit or navigate, even if its callback is lost. */
+    fun submitApp(now: Long): Boolean {
+        if (appSubmittedAt != null) return false
+        appSelected = true
+        appSubmittedAt = now
         return true
     }
 

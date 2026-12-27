@@ -48,6 +48,7 @@ class LemidaLoginActivity : ComponentActivity() {
     private val mfa = LemidaMfaState()
     private val smsConsent = LemidaSmsConsentState()
     private var credentials: LemidaCredentials? = null
+    private var appCodes: LemidaAppCodes? = null
     private var preferredEmail: String? = null
     private var credentialsLoading = true
     private var detailsRequested = false
@@ -63,7 +64,7 @@ class LemidaLoginActivity : ComponentActivity() {
         missing = { if (!detailsRequested) { detailsRequested = true; editSignInDetails() } },
         status = { status.text = it },
         continueMfa = {
-            if (directSmsGranted() || smsConsent.ready(SystemClock.elapsedRealtime())) mfaPolling.poll()
+            if (appCodes != null || directSmsGranted() || smsConsent.ready(SystemClock.elapsedRealtime())) mfaPolling.poll()
         },
         preferredAccount = { preferredEmail ?: credentials?.email },
         rememberAccount = { email ->
@@ -79,6 +80,7 @@ class LemidaLoginActivity : ComponentActivity() {
         scheduleTimeout = { callback -> handler.postDelayed({ callback() }, 5_000) },
         status = { status.text = it },
         requestSms = { LemidaSignInStore(this).reserveSms(interactive = true) },
+        appCodes = { appCodes },
     )
     private lateinit var status: TextView
     private lateinit var retry: Button
@@ -228,7 +230,8 @@ class LemidaLoginActivity : ComponentActivity() {
         form.addView(email)
         form.addView(password)
         val dialog = AlertDialog.Builder(this).setTitle("Automatic Lemida sign-in")
-            .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Save and sign in", null).create()
+            .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Save and sign in", null)
+            .setNeutralButton("Verification codes", null).create()
         var savedDetails = false
         detailsDialog = dialog
         dialog.setOnDismissListener {
@@ -236,6 +239,9 @@ class LemidaLoginActivity : ComponentActivity() {
             if (browser.url.isNullOrBlank() && !savedDetails) finish()
         }
         dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                editCodeKey { email.text.toString().trim().ifEmpty { null } }
+            }
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val selectedEmail = email.text.toString().trim()
                 if (!Regex("[^\\s@]+@[^\\s@]+\\.[^\\s@]+").matches(selectedEmail)) {
@@ -270,6 +276,82 @@ class LemidaLoginActivity : ComponentActivity() {
         dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         email.requestFocus()
     }
+    /** Makes Scholix one of the account's authenticator apps. The key stays encrypted on this device. */
+    private fun editCodeKey(account: () -> String?) {
+        val store = LemidaCodeKeyStore(this)
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 12, 24, 12) }
+        val input = EditText(this).apply {
+            hint = "Secret key"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            isSingleLine = true
+        }
+        val shown = TextView(this).apply { textSize = 28f; setPadding(0, 20, 0, 20) }
+        form.addView(TextView(this).apply {
+            text = "Scholix can make Microsoft's sign-in codes itself, without a text or your phone.\n\n" +
+                "1. On mysignins.microsoft.com/security-info choose Add sign-in method, Microsoft Authenticator, then \"Set up a different authentication app\".\n" +
+                "2. Choose \"Can't scan image?\" and paste the secret key here.\n" +
+                "3. Tap Save, then type the code shown below on Microsoft's page.\n\n" +
+                "Anyone who can open Scholix on this device could then sign in as you. You can delete it on the same Microsoft page."
+        })
+        form.addView(input)
+        form.addView(shown)
+        val dialog = AlertDialog.Builder(this).setTitle("Verification codes")
+            .setView(android.widget.ScrollView(this).apply { addView(form) })
+            .setNegativeButton("Close", null).setNeutralButton("Remove", null).setPositiveButton("Save", null).create()
+        var saved: LemidaCodeKey? = null
+        val tick = object : Runnable {
+            override fun run() {
+                if (!dialog.isShowing) return
+                handler.postDelayed(this, 500)
+                val typed = input.text.toString()
+                val key = if (typed.isBlank()) saved else LemidaCodeKey.parse(typed)
+                val now = System.currentTimeMillis()
+                shown.textSize = if (key == null) 16f else 28f
+                shown.text = when {
+                    key != null -> key.code(now).chunked(3).joinToString(" ") + "   " + (30 - now / 1000 % 30) + " s"
+                    typed.isBlank() -> "No key saved on this device."
+                    else -> "This is not a complete key yet."
+                }
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = typed.isNotBlank() && key != null
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = saved != null
+            }
+        }
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val key = LemidaCodeKey.parse(input.text.toString()) ?: return@setOnClickListener
+                loginScope.launch {
+                    val kept = withContext(Dispatchers.IO) { runCatching { store.save(key, account()) }.isSuccess }
+                    if (!kept) { input.error = "The key could not be saved. Try again."; return@launch }
+                    saved = key
+                    appCodes = withContext(Dispatchers.IO) { store.codes(account()) }
+                    input.text?.clear()
+                    forgetCopiedKey(key)
+                    android.widget.Toast.makeText(this@LemidaLoginActivity, "Key saved. Type this code on Microsoft's page.", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                loginScope.launch {
+                    withContext(Dispatchers.IO) { store.remove() }
+                    saved = null; appCodes = null
+                }
+            }
+            loginScope.launch {
+                saved = withContext(Dispatchers.IO) { store.load(account()) }
+                tick.run()
+            }
+        }
+        dialog.setOnDismissListener { handler.removeCallbacks(tick); input.text?.clear() }
+        dialog.show()
+        dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    private fun forgetCopiedKey(key: LemidaCodeKey) {
+        val clipboard = getSystemService(android.content.ClipboardManager::class.java) ?: return
+        val copied = runCatching { clipboard.primaryClip?.getItemAt(0)?.text?.toString() }.getOrNull() ?: return
+        if (LemidaCodeKey.parse(copied)?.text == key.text) runCatching { clipboard.clearPrimaryClip() }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -357,7 +439,10 @@ class LemidaLoginActivity : ComponentActivity() {
                         status.text = "Signed in. Loading your assignments before closing…"
                         loginScope.launch {
                             try {
-                                withContext(Dispatchers.IO) { LemidaCookieStore(this@LemidaLoginActivity).save(cookie) }
+                                withContext(Dispatchers.IO) {
+                                    LemidaCookieStore(this@LemidaLoginActivity).save(cookie)
+                                    LemidaCodeKeyStore(this@LemidaLoginActivity).confirmed()
+                                }
                                 val repo = LemidaRepository(this@LemidaLoginActivity)
                                 repo.sync(browser)
                                 repo.setEnabled(true)
@@ -381,9 +466,11 @@ class LemidaLoginActivity : ComponentActivity() {
         loginScope.launch {
             withContext(Dispatchers.IO) {
                 preferredEmail = LemidaSignInStore(this@LemidaLoginActivity).email()
+                appCodes = LemidaCodeKeyStore(this@LemidaLoginActivity).codes(preferredEmail)
                 credentials = LemidaCredentialStore(this@LemidaLoginActivity).load()?.takeIf { preferredEmail == null || it.email.equals(preferredEmail, true) }
             }
             credentialsLoading = false
+            if (appCodes != null) status.text = "Signing in to Lemida with Scholix's own verification code. Complete any CAPTCHA here."
             if (intent.getBooleanExtra("edit_sign_in_details", false)) editSignInDetails()
         }
         ContextCompat.registerReceiver(this, consentReceiver, IntentFilter(SmsRetriever.SMS_RETRIEVED_ACTION),

@@ -12,22 +12,16 @@ object LemidaSms {
 
     // Use the observed Authenticator alternative and Microsoft OneWaySMS picker.
     // The OTC field takes priority, so an existing SMS challenge is never resent.
-    fun selectScript(alternativeClicked: Boolean, smsSelected: Boolean) = """
+    // With a code key ([appKey]) an authenticator-app code comes first, and texts stay the fallback.
+    fun selectScript(alternativeClicked: Boolean, smsSelected: Boolean, appKey: Boolean = false, appSelected: Boolean = false) = """
         (() => {
           if (location.origin !== 'https://login.microsoftonline.com') return 'other';
           delete window.__scholixMfaChoice;
           const visible = e => { if (!e || !e.getClientRects().length) return false; const s = getComputedStyle(e); if (['hidden', 'collapse'].includes(s.visibility) || s.opacity === '0') return false; const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && r.right + scrollX > 0 && r.bottom + scrollY > 0 && r.left + scrollX < document.documentElement.scrollWidth && !e.closest('.moveOffScreen'); };
           const enabled = e => visible(e) && !e.matches(':disabled') && !e.closest('[aria-disabled="true"], [inert]');
           const input = document.querySelector('#idTxtBx_SAOTCC_OTC');
-          if (visible(input)) return enabled(input) && !input.readOnly ? 'otp' : 'otp-waiting';
-          if (!$smsSelected) {
-            const options = [...document.querySelectorAll('[data-value="OneWaySMS"], [data-authenticationmethod="OneWaySMS"]')];
-            const fallback = [...document.querySelectorAll('[role="button"], button, a')].find(e => enabled(e) &&
-              /^(Text\b|Send.*(?:text|SMS)|שלח.*(?:SMS|מסרון)|הודעת טקסט)/i.test(e.textContent.trim()));
-            const sms = options.find(enabled) || fallback;
-            if (sms) { window.__scholixMfaChoice = {element: sms, action: 'sms'}; return 'sms'; }
-          }
-          if (!$alternativeClicked) {
+          const toOtherMethods = () => {
+            if ($alternativeClicked) return null;
             // Microsoft words the way to other methods differently by page and account:
             // "Sign in another way", "Show me/more verification methods", "I can't use my
             // Microsoft Authenticator app right now", or a Hebrew equivalent.
@@ -38,14 +32,39 @@ object LemidaSms {
             // A link already pressed is never pressed again; only a new page's link is a further step.
             const other = [document.querySelector('#signInAnotherWay'), labelled].find(e => enabled(e) && !e.hasAttribute('data-scholix-pressed'));
             if (other) { window.__scholixMfaChoice = {element: other, action: 'alternative'}; return 'alternative'; }
+            return null;
+          };
+          if (visible(input)) {
+            // The same field takes texted and authenticator-app codes; only the words around it tell which.
+            const around = (input.closest('form') || document.body).innerText;
+            const texted = /texted|text message|\bSMS\b|\bcall(?:ed|ing)\b|[X*•]{2,}|הודעת טקסט|מסרון|SMS/i.test(around);
+            const fromApp = /authenticator|authentication app|mobile app|verification app|אפליקצי|יישום/i.test(around);
+            if ($appKey && !texted && ($appSelected || fromApp)) return enabled(input) && !input.readOnly ? 'app-otp' : 'waiting';
+            if ($appKey && !$appSelected) { const step = toOtherMethods(); if (step) return step; }
+            return enabled(input) && !input.readOnly ? 'otp' : 'otp-waiting';
           }
+          if ($appKey && !$appSelected) {
+            const app = [...document.querySelectorAll('[data-value="PhoneAppOTP"], [data-authenticationmethod="PhoneAppOTP"]')].find(enabled) ||
+              [...document.querySelectorAll('[role="button"], button, a')].find(e => enabled(e) &&
+                /^(Use a verification code|Use verification code|השתמש.*קוד אימות|שימוש בקוד אימות)/i.test(e.textContent.trim()));
+            if (app) { window.__scholixMfaChoice = {element: app, action: 'app'}; return 'app'; }
+          }
+          if (!$smsSelected) {
+            const options = [...document.querySelectorAll('[data-value="OneWaySMS"], [data-authenticationmethod="OneWaySMS"]')];
+            const fallback = [...document.querySelectorAll('[role="button"], button, a')].find(e => enabled(e) &&
+              /^(Text\b|Send.*(?:text|SMS)|שלח.*(?:SMS|מסרון)|הודעת טקסט)/i.test(e.textContent.trim()));
+            const sms = options.find(enabled) || fallback;
+            if (sms) { window.__scholixMfaChoice = {element: sms, action: 'sms'}; return 'sms'; }
+          }
+          const step = toOtherMethods();
+          if (step) return step;
           return 'waiting';
         })()
     """.trimIndent()
 
     // The native caller records the attempt before this click can navigate the page.
     fun chooseScript(action: String): String {
-        require(action in setOf("alternative", "sms"))
+        require(action in setOf("alternative", "sms", "app"))
         return """
             (() => {
               if (location.origin !== 'https://login.microsoftonline.com') return false;

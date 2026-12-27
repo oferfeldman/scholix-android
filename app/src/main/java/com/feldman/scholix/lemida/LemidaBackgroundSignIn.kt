@@ -25,6 +25,7 @@ internal class LemidaBackgroundSignIn(
     private val manual: () -> Unit,
     private val reserveSms: () -> Boolean = { LemidaSignInStore(context).reserveSms() },
     private val ready: () -> Boolean = { true },
+    private val appCodes: LemidaAppCodes? = null,
 ) : AutoCloseable {
     private val handler = Handler(Looper.getMainLooper())
     private val mfa = LemidaMfaState()
@@ -39,7 +40,7 @@ internal class LemidaBackgroundSignIn(
     private val mfaPoll = LemidaMfaPoll(mfa, { SystemClock.elapsedRealtime() }, { active() && ready() }, { view.url },
         { active() }, { script, callback -> view.evaluateJavascript(script, callback) },
         { callback -> handler.postDelayed({ callback() }, 5_000) }, {},
-        requestSms = { (canReceive && reserveSms()).also { if (!it) manual() } })
+        requestSms = { (canReceive && reserveSms()).also { if (!it) manual() } }, appCodes = { appCodes }, appRejected = manual)
     private val credentialPoll = LemidaCredentialPoll(
         { credentials?.let { it.email to it.password } }, { active() && ready() }, { view.url },
         { script, callback -> view.evaluateJavascript(script, callback) },

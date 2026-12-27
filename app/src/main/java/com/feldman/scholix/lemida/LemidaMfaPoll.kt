@@ -13,8 +13,11 @@ internal class LemidaMfaPoll(
     private val scheduleTimeout: (() -> Unit) -> Unit,
     private val status: (String) -> Unit,
     private val requestSms: () -> Boolean = { true },
+    private val appCodes: () -> LemidaAppCodes? = { null },
+    private val appRejected: () -> Unit = {},
 ) {
     private val probe = LemidaLoginProbe()
+    private var rejectionReported = false
     fun invalidate() = probe.invalidate()
 
     fun poll() {
@@ -24,7 +27,7 @@ internal class LemidaMfaPoll(
         fun current() = alive() && probe.isCurrent(request) && url() == document
         fun finish() { probe.complete(request) }
         scheduleTimeout { probe.abandon(request) }
-        evaluate(LemidaSms.selectScript(mfa.alternativeClicked, mfa.smsSelected)) selected@{ raw ->
+        evaluate(LemidaSms.selectScript(mfa.alternativeClicked, mfa.smsSelected, appCodes() != null || mfa.appSelected, mfa.appSelected)) selected@{ raw ->
             if (!current()) return@selected
             when (runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull()) {
                 "alternative" -> {
@@ -33,6 +36,41 @@ internal class LemidaMfaPoll(
                         // "false" means nothing was clicked (the link vanished), so the step is returned.
                         if (it == "false") mfa.undoAlternative()
                         if (current()) finish()
+                    }
+                }
+                "app" -> {
+                    if (!mfa.prepareApp()) { finish(); return@selected }
+                    status("Using Scholix's own verification code…")
+                    evaluate(LemidaSms.chooseScript("app")) {
+                        if (it == "false") mfa.undoApp()
+                        if (current()) finish()
+                    }
+                }
+                "app-otp" -> {
+                    val submittedAt = mfa.appSubmittedAt
+                    if (submittedAt != null) {
+                        // The field is still there well after the code went in: Microsoft did not take it.
+                        if (!rejectionReported && now() - submittedAt > 10_000) {
+                            rejectionReported = true
+                            status("Microsoft did not accept Scholix's code. Check that this device's clock is automatic and the code key is right, or sign in another way here.")
+                            appRejected()
+                        }
+                        finish(); return@selected
+                    }
+                    val codes = appCodes()
+                    val code = codes?.current()
+                    if (codes == null || code == null) { finish(); return@selected }
+                    evaluate(LemidaSms.prepareCodeScript(code)) ready@{ ready ->
+                        if (!current()) return@ready
+                        if (ready != "true" || !mfa.submitApp(now())) { finish(); return@ready }
+                        codes.submitted()
+                        evaluate(LemidaSms.submitScript(code)) {
+                            if (current()) {
+                                if (it == "true") status("Verification code submitted. Completing sign-in…")
+                                else if (it == "false") status("The verification page changed. Enter the code in the browser to continue.")
+                                finish()
+                            }
+                        }
                     }
                 }
                 "sms" -> {

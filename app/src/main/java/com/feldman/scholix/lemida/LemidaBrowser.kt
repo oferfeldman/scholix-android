@@ -80,6 +80,8 @@ internal class LemidaBrowser(context: Context, agent: String?, supplied: WebView
         val credentials = if (remembered != null) withContext(Dispatchers.IO) {
             LemidaCredentialStore(appContext).load()?.takeIf { it.email.equals(remembered, true) }
         } else null
+        val codeKey = if (remembered != null) LemidaCodeKeyStore(appContext) else null
+        val appCodes = withContext(Dispatchers.IO) { codeKey?.codes(remembered) }
         try {
             withTimeoutOrNull(if (remembered != null) 240_000 else 60_000) {
                 val html = suspendCancellableCoroutine<String> { continuation ->
@@ -160,10 +162,11 @@ internal class LemidaBrowser(context: Context, agent: String?, supplied: WebView
                     view.webViewClient = client
                     if (remembered != null) background = LemidaBackgroundSignIn(appContext, view, remembered, credentials,
                         alive = { continuation.isActive && !closed && !ownerDestroyed() && view.webViewClient === client },
-                        manual = { if (continuation.isActive) continuation.resumeWithException(LemidaVerificationRequired()) }, ready = { pageReady })
+                        manual = { if (continuation.isActive) continuation.resumeWithException(LemidaVerificationRequired()) }, ready = { pageReady }, appCodes = appCodes)
                     view.loadUrl(url)
                 }
                 snapshot()
+                if (appCodes != null && LemidaParser.authenticated(html)) withContext(Dispatchers.IO) { codeKey?.confirmed() }
                 complete = true
                 html
             } ?: run {
