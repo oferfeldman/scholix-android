@@ -136,8 +136,8 @@ object WebtopMoments {
     private fun WebtopNote.isAnsweredBy(moment: Moment): Boolean = when (moment) {
         is Moment.Grades -> moment.changes.take(8).any { isAbout(it.row) }
         is Moment.Messages -> moment.messages.take(8).any { isAbout(it) }
-        // Webtop's words for these have not been seen yet, so its notification stays beside the card.
-        is Moment.ScheduleDay, is Moment.Attendance -> false
+        is Moment.ScheduleDay -> isAboutSchedule(moment.date)
+        is Moment.Attendance -> isAboutAttendance()
     }
 
     /** Every account has been looked at once, messages included. */

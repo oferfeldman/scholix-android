@@ -3,6 +3,9 @@ package com.feldman.scholix.moments
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
+import androidx.compose.ui.graphics.toArgb
+import com.feldman.scholix.pages.scheduleColor
+import com.feldman.scholix.ui.components.subjectIconName
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -34,7 +37,7 @@ data class CardSpec(
         val json = JSONObject()
         if (value.isNotBlank()) json.put("value", value.cut(8))
         if (valueLabel.isNotBlank()) json.put("value_label", valueLabel.cut(60))
-        if (rows.isNotEmpty()) json.put("rows", JSONArray(rows.take(8).map { it.toJson() }))
+        if (rows.isNotEmpty()) json.put("rows", JSONArray(fitting(rows).map { it.toJson() }))
         return json.toString().let { if (it.length <= 4000) it else copy(rows = rows.dropLast(1)).content() }
     }
 
@@ -53,19 +56,29 @@ data class CardSpec(
     }
 }
 
-data class CardRow(val text: String, val lead: String = "", val note: String = "", val was: String = "", val mark: Mark? = null) {
+/** [color] and [icon] (a Material Symbol) give a row the look its subject has in the schedule. */
+data class CardRow(
+    val text: String, val lead: String = "", val note: String = "", val was: String = "", val mark: Mark? = null,
+    val color: String = "", val icon: String = "",
+) {
     fun toJson(): JSONObject = JSONObject().put("text", text.ifBlank { "—" }.cut(80)).apply {
         if (lead.isNotBlank()) put("lead", lead.cut(12))
         if (note.isNotBlank()) put("note", note.cut(60))
         if (was.isNotBlank()) put("was", was.cut(80))
         mark?.let { put("mark", it.wire) }
+        if (color.isNotBlank()) put("color", color)
+        if (icon.isNotBlank()) put("icon", icon)
     }
 
     companion object {
         fun fromJson(o: JSONObject) = CardRow(o.optString("text"), o.optString("lead"), o.optString("note"), o.optString("was"),
-            Mark.entries.firstOrNull { it.wire == o.optString("mark") })
+            Mark.entries.firstOrNull { it.wire == o.optString("mark") }, o.optString("color"), o.optString("icon"))
     }
 }
+
+/** The launcher takes 8 rows. A long day keeps every changed lesson it can, still in order. */
+internal fun fitting(rows: List<CardRow>): List<CardRow> = if (rows.size <= 8) rows else
+    rows.withIndex().sortedBy { if (it.value.mark != null) 0 else 1 }.take(8).sortedBy { it.index }.map { it.value }
 
 private fun String.cut(max: Int) = if (length <= max) this else take(max - 1).trimEnd() + "…"
 
@@ -115,25 +128,10 @@ object MomentCards {
             else -> "Schedule changed"
         }
         val endOfDay = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-        val changed = day.rows.count { it.mark != null }
         return CardSpec(
             id = "schedule:" + hash(providerId, day.date), providerId = providerId, page = CardPage.SCHEDULE, title = title,
-            subtitle = if (changed == 1) "1 lesson changed" else "$changed lessons changed", publicTitle = "Schedule changed",
-            rows = day.rows.map { row ->
-                val l = row.lesson
-                CardRow(text = l.subject, lead = l.time.ifBlank { l.hour.toString() },
-                    note = listOf(l.room, l.note).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { l.teacher },
-                    // What the lesson was before: its subject, else its teacher, else its room.
-                    was = row.was?.let { w ->
-                        when {
-                            w.subject != l.subject -> w.subject
-                            w.teacher != l.teacher -> w.teacher
-                            w.room != l.room -> w.room
-                            else -> ""
-                        }
-                    }.orEmpty(),
-                    mark = row.mark)
-            },
+            // The title says it and the marked lessons show it.
+            subtitle = "", publicTitle = "Schedule changed", rows = lessons(day.rows),
             expiresAt = minOf(endOfDay, now + DAY_MS), dismissOnOpen = false, date = day.date)
     }
 
@@ -172,6 +170,36 @@ object MomentCards {
         shown.firstOrNull { it.said() == card.said() }?.let { card.copy(id = it.id, providerId = it.providerId) } ?: card
 
     private fun CardSpec.said() = listOf(page, title, subtitle, value, valueLabel, rows, date, item)
+
+    /** Lessons as the schedule page draws them. The same lesson twice in a row is one longer lesson. */
+    internal fun lessons(rows: List<LessonRow>): List<CardRow> {
+        val out = mutableListOf<CardRow>()
+        var last: LessonRow? = null
+        var start = ""
+        for (row in rows) {
+            val l = row.lesson
+            val (from, to) = l.time.split("-").map { it.trim() }.let { it.first() to it.getOrElse(1) { "" } }
+            val subject = l.subject.replace("``", "\"")
+            val card = CardRow(text = subject, lead = "",
+                note = listOf(l.room, l.note).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { l.teacher },
+                // What the lesson was before: its subject, else its teacher, else its room.
+                was = row.was?.let { w ->
+                    when {
+                        w.subject != l.subject -> w.subject.replace("``", "\"")
+                        w.teacher != l.teacher -> w.teacher
+                        w.room != l.room -> w.room
+                        else -> ""
+                    }
+                }.orEmpty(),
+                mark = row.mark, color = "#%06X".format(scheduleColor(l.subject).color.toArgb() and 0xFFFFFF), icon = subjectIconName(l.subject))
+            val joins = out.isNotEmpty() && out.last().copy(lead = "") == card && last?.lesson?.hour == l.hour - 1
+            if (!joins) start = from
+            val lead = listOf(start, to).filter { it.isNotBlank() }.joinToString("–").ifBlank { l.hour.toString() }
+            if (joins) out[out.lastIndex] = card.copy(lead = lead) else out += card.copy(lead = lead)
+            last = row
+        }
+        return out
+    }
 
     /** Webtop dates come as dd/MM/yyyy or yyyy-MM-dd; the lead has room for 12 characters. */
     private fun shortDate(date: String): String = when {

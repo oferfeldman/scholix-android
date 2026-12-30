@@ -15,7 +15,7 @@ Scholix never posts a notification of its own for this.
    - message: title `<name>, נושא: <subject>`, text `הודעה חדשה מאת <sender>`;
    - grade: `נרשם לך ציון ב<test> ב<subject> בתאריך <dd/MM/yyyy>`.
 
-   A message or grade it names becomes a card even on the first look. Once the launcher answers `ok` or `dismissed` for that card, Scholix clears the notification. A notification that matches no card is never cleared, and neither are schedule and attendance ones, because their wording is not known yet.
+   A message or grade it names becomes a card even on the first look. Once the launcher answers `ok` or `dismissed` for that card, Scholix clears the notification. Schedule and attendance notifications are matched by topic words (and the day, when they give one), since Webtop's exact wording for them has not been seen. A notification that matches no card is never cleared, and neither are schedule and attendance ones, because their wording is not known yet.
 
    **Without notification access**, the launcher's hint does the same job and nothing is cleared: Feldman Launcher sees a notification from `com.smartschool.webtop` (Webtop's Android app, checked in [webtop-sign-in.md](webtop-sign-in.md)). It sends the explicit broadcast `com.feldman.launcher.action.REFRESH_CONTEXT_CARDS` to `LauncherRefreshReceiver`. The receiver is exported and declares `com.feldman.launcher.watch_notifications` in its meta-data. The extras are `launcher_package`, `reason` (`notification`, `startup`, `unlock` or `approval`) and `notification_package`. The notification's text is never passed.
 2. **Treat it as a hint.** Any app can send the broadcast, so the receiver ignores it unless all of these hold:
@@ -43,7 +43,7 @@ Scholix never posts a notification of its own for this.
    |---|---|---|
    | One grade | The subject | `value` = grade, `value_label` = test, the old grade in `was` |
    | Several grades | "3 new grades" | One card, a row per test |
-   | Schedule | "Today's / Tomorrow's schedule changed" | The whole new day, marked |
+   | Schedule | "Today's / Tomorrow's schedule changed" | The whole new day in the schedule page's subject colours and icons, changes marked, the same lesson twice in a row as one |
    | One or two messages | The subject | One card each: sender, time, whether it has files. Opens that message |
    | More messages | "3 new messages" | One card, a row per message |
    | Attendance | The event type | One card per event; three or more become one card |

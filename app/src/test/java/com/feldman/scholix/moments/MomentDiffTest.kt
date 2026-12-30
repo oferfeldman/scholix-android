@@ -3,6 +3,7 @@ package com.feldman.scholix.moments
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -209,5 +210,36 @@ class MomentDiffTest {
         assertEquals("19:40", time("2026-12-30T19:40:00"))
         assertEquals("19:40", time("30/12/2026 19:40"))
         assertEquals("", time("2026-12-30"))
+    }
+
+    @Test fun aLongDayKeepsItsLateChanges() {
+        val before = (1..9).map { Lesson(it, "${it + 7}:00 - ${it + 7}:45", "S$it", "T", "", false, "") }
+        val now = before.dropLast(1) + before.last().copy(subject = "New")
+        val rows = requireNotNull(MomentDiff.day(before, now))
+        val sent = fitting(MomentCards.lessons(rows))
+        assertEquals(8, sent.size)
+        assertEquals("New", sent.last().text)
+        assertEquals("S9", sent.last().was)
+        assertEquals("16:00–16:45", sent.last().lead)
+    }
+
+    @Test fun doubleLessonsAreOneUnlessOnlyOneChanged() {
+        val day = listOf(1 to "Physics", 2 to "Physics", 3 to "English", 4 to "Physics").map { (h, s) ->
+            Lesson(h, "${h + 7}:00 - ${h + 7}:45", s, "T", "Lab", false, "") }
+        val same = MomentCards.lessons(day.map { LessonRow(it, null, null) })
+        assertEquals(listOf("8:00–9:45", "10:00–10:45", "11:00–11:45"), same.map { it.lead })
+        assertEquals(same[0].color, same[2].color)
+        assertTrue(same[0].color.matches(Regex("#[0-9A-F]{6}")))
+        assertEquals("orbit", same[0].icon)
+        assertEquals(4, MomentCards.lessons(day.mapIndexed { i, l -> LessonRow(l, if (i == 1) Mark.NEW else null, null) }).size)
+    }
+
+    @Test fun scheduleNotificationsMatchTheirDay() {
+        fun note(text: String) = WebtopNote("k", "עופר", text, 0)
+        assertTrue(note("שינוי במערכת השעות ליום חמישי 31/12/2026").isAboutSchedule("2026-12-31"))
+        assertFalse(note("שינוי במערכת השעות ליום חמישי 31/12/2026").isAboutSchedule("2026-12-30"))
+        assertTrue(note("עודכנה מערכת השעות").isAboutSchedule("2026-12-31"))
+        assertFalse(note("הודעה חדשה מאת דנה").isAboutSchedule("2026-12-31"))
+        assertTrue(note("נרשם לך איחור בפיזיקה").isAboutAttendance())
     }
 }
