@@ -5,7 +5,7 @@ data class WebtopNote(val key: String, val title: String, val text: String, val 
     private val words = plain("$title $text")
 
     /** "New message from <sender>", with the subject in the title. */
-    fun isAbout(message: MessageRow): Boolean = MESSAGE in text && names(message.sender) && names(message.subject)
+    fun isAbout(message: MessageRow): Boolean = MESSAGE in text && namesPerson(message.sender) && names(message.subject)
 
     /** "A grade was entered for you in <test> in <subject> on <date>". */
     fun isAbout(grade: GradeRow): Boolean = GRADE in text && names(grade.name) && names(grade.subject) &&
@@ -17,6 +17,14 @@ data class WebtopNote(val key: String, val title: String, val text: String, val 
         (DATE.find("$title $text")?.value.let { it == null || it == MomentCards.day(date) })
 
     fun isAboutAttendance(): Boolean = ATTENDANCE.any { it in "$title $text" }
+
+    /** The notification puts the family name first and the inbox puts it last. */
+    private fun namesPerson(name: String): Boolean {
+        val said = words(text)
+        return words(name).let { it.isNotEmpty() && said.containsAll(it) }
+    }
+
+    private fun words(text: String) = text.lowercase().split(Regex("[^\\p{L}\\p{N}\"'״׳]+")).filter { it.isNotEmpty() }.toSet()
 
     private fun names(part: String): Boolean = plain(part).let { it.isNotEmpty() && it in words }
 

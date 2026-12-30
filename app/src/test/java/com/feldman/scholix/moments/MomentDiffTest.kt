@@ -242,4 +242,13 @@ class MomentDiffTest {
         assertFalse(note("הודעה חדשה מאת דנה").isAboutSchedule("2026-12-31"))
         assertTrue(note("נרשם לך איחור בפיזיקה").isAboutAttendance())
     }
+
+    @Test fun aSenderMatchesWhicheverNameComesFirst() {
+        val note = WebtopNote("k", "עופר, נושא: מועד ב - חדרים", "הודעה חדשה מאת כהן דנה", 0)
+        fun row(sender: String) = MessageRow("1", sender, "מועד ב - חדרים", "21:16", false, false)
+        assertTrue(note.isAbout(row("דנה כהן")))
+        assertTrue(note.isAbout(row("כהן דנה")))
+        assertFalse(note.isAbout(row("דנה לוי")))
+        assertFalse(note.isAbout(row("")))
+    }
 }
