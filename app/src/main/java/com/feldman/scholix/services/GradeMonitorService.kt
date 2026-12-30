@@ -4,7 +4,6 @@ import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
 import android.util.Log
-import androidx.core.app.NotificationManagerCompat
 import androidx.work.*
 import com.feldman.scholix.api.PlatformStorage
 import kotlinx.coroutines.Dispatchers
@@ -130,7 +129,8 @@ class GradeMonitorWorker(
         private const val CHANNEL_ID = "grades_channel"
 
         /**
-         * Clears any active grade notifications and deletes the legacy notification channel.
+         * Removes the legacy grade channel, and with it any grade notification still showing. Other
+         * notifications (Webtop message alerts) are left alone.
          */
         fun clearNotificationsAndChannel(context: Context) {
             try {
@@ -138,7 +138,6 @@ class GradeMonitorWorker(
                     val manager = context.getSystemService(NotificationManager::class.java)
                     manager?.deleteNotificationChannel(CHANNEL_ID)
                 }
-                NotificationManagerCompat.from(context).cancelAll()
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to clear grade notifications/channel", e)
             }

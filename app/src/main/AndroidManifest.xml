@@ -17,6 +17,7 @@
 
     <queries>
         <package android:name="com.seamless" />
+        <package android:name="com.feldman.launcher" />
         <intent><action android:name="com.feldman.documents.action.STUDY" /></intent>
     </queries>
 
@@ -100,6 +101,17 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
             </intent-filter>
+        </receiver>
+        <!-- Feldman Launcher asks for a look at Webtop when the Webtop app posts a notification (docs/launcher-cards.md). -->
+        <receiver
+            android:name=".moments.LauncherRefreshReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.feldman.launcher.action.REFRESH_CONTEXT_CARDS" />
+            </intent-filter>
+            <meta-data
+                android:name="com.feldman.launcher.watch_notifications"
+                android:value="com.smartschool.webtop" />
         </receiver>
         <receiver
             android:name=".widgets.GradesWidgetReceiver"

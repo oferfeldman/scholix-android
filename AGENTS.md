@@ -32,3 +32,5 @@ The assignment action is named Open in Documents. Its Motion device picker opens
 Locker is the single top-level locker page. Keep Contents and the Lockerim integration inside it. Saved numeric and dial combinations are device-local, encrypted, and excluded from backup; preserve leading zeros and each dial step's direction and turn count.
 
 Use an emulator for Android UX previews. Do not remotely access the user's physical Pixel 10 Pro unless the user explicitly requests it again.
+
+On 30 December 2026 the user asked for Webtop updates to appear as Feldman Launcher cards: when the Webtop app notifies, Scholix finds what changed and publishes a grade, schedule or attendance card, never a notification of its own (docs/launcher-cards.md).

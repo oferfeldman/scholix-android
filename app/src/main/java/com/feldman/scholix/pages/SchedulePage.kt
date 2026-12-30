@@ -196,6 +196,17 @@ fun SchedulePage(
 
     var webtopView by remember(platform?.id) { mutableStateOf("Schedule") }
     var webtopCalendarMode by remember(platform?.id) { mutableStateOf(SchoolCalendarMode.Month) }
+    // A schedule card from Feldman Launcher opens the day it is about.
+    val requestedDate by com.feldman.scholix.moments.CardLinks.scheduleDate.collectAsState()
+    LaunchedEffect(requestedDate, dayNames.size) {
+        val date = requestedDate ?: return@LaunchedEffect
+        val index = runCatching { java.time.LocalDate.parse(date).dayOfWeek.value % 7 }.getOrNull()
+        if (index != null && index < dayNames.size) {
+            webtopView = "Schedule"
+            pagerState.scrollToPage(index)
+        }
+        com.feldman.scholix.moments.CardLinks.consumeDay(date)
+    }
     var webtopCalendarItems by remember(platform?.id) { mutableStateOf(emptyList<SchoolCalendarItem>()) }
     var webtopCalendarLoading by remember(platform?.id) { mutableStateOf(false) }
     var webtopCalendarError by remember(platform?.id) { mutableStateOf<String?>(null) }

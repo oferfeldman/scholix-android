@@ -201,6 +201,7 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         com.feldman.scholix.lemida.HomeworkLinks.request(intent)
         if (intent.getBooleanExtra("open_homework", false)) homeworkOpenRequest++
+        com.feldman.scholix.moments.CardLinks.request(intent)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -241,6 +242,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         homeworkOpenRequest = savedInstanceState?.getInt("lemida_open_request", 0) ?: 0
         if (savedInstanceState == null) com.feldman.scholix.lemida.HomeworkLinks.request(intent)
+        if (savedInstanceState == null) com.feldman.scholix.moments.CardLinks.request(intent)
         // Clean up grade notifications & legacy periodic worker
         GradeMonitorWorker.clearNotificationsAndChannel(this)
         GradeMonitorWorker.cancelPeriodicWorker(this)
@@ -781,6 +783,18 @@ fun MainScreen(
             backStack.navigateTop(AppDest.Homework)
             handledHomeworkOpenRequest = homeworkOpenRequest
         }
+    }
+    // A Feldman Launcher card: open its page with the account it is about.
+    val cardRequest by com.feldman.scholix.moments.CardLinks.pending.collectAsState()
+    LaunchedEffect(cardRequest) {
+        val request = cardRequest ?: return@LaunchedEffect
+        val destination = when (request.page) {
+            com.feldman.scholix.moments.CardPage.GRADES -> AppDest.Grades
+            com.feldman.scholix.moments.CardPage.SCHEDULE -> AppDest.Schedule
+            com.feldman.scholix.moments.CardPage.ATTENDANCE -> AppDest.Attendance
+        }
+        navigateFromUser(destination, topLevel = true, providerId = request.providerId.takeIf { id -> platforms.any { it.id == id } })
+        com.feldman.scholix.moments.CardLinks.consume(request)
     }
     val currentScreen = backStack.backStack.lastOrNull() ?: startDestination
     LaunchedEffect(currentScreen, activeProviderId) {
