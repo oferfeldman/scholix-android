@@ -189,6 +189,19 @@ class MomentDiffTest {
         assertEquals(cards[1], CardSpec.fromJson(cards[1].toJson()))
     }
 
+    @Test fun aNotificationAboutAReadMessageHasNothingLeftToSay() {
+        val seen = Snapshot(emptyList(), emptyMap(), emptyList(), listOf("1"))
+        fun look(vararg rows: MessageRow) = MomentDiff.update(seen, inbox(*rows), today, listOf(messageNote, gradeNote))
+        look(message("1", "Tomorrow's lesson", read = true)).let {
+            assertTrue(it.moments.isEmpty())
+            assertEquals(listOf(messageNote), it.read)
+        }
+        // Not in the inbox yet, or not read: it stays.
+        assertTrue(look(message("2", read = true)).read.isEmpty())
+        assertTrue(look(message("2", "Tomorrow's lesson"), message("1", "Tomorrow's lesson", read = true)).read.isEmpty())
+        assertTrue(MomentDiff.update(seen, fetched(), today, listOf(messageNote)).read.isEmpty())
+    }
+
     @Test fun aStudentConnectedTwiceGetsOneCard() {
         fun cards(provider: String, vararg messages: MessageRow) =
             MomentCards.build(provider, listOf(Moment.Messages(messages.toList())), 0, ZoneId.of("Asia/Jerusalem"), LocalDate.parse(today))

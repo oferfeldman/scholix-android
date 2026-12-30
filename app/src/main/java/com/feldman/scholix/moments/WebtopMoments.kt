@@ -107,13 +107,14 @@ object WebtopMoments {
                     val key = "snapshot:${source.providerId}"
                     val update = MomentDiff.update(Snapshot.fromJson(prefs.getString(key, null)?.let(::JSONObject)), fetched, today.toString(), notes)
                     prefs.edit().putString(key, update.snapshot.toJson().toString()).apply()
+                    WebtopListener.clear(update.read)
                     update.moments.forEach { moment ->
                         val built = MomentCards.build(source.providerId, listOf(moment), now, zone, today)
                             .map { MomentCards.once(it, cards + cards(context)) }
                         cards += built.filter { new -> cards.none { it.id == new.id } }
                         notes.filter { it.isAnsweredBy(moment) }.forEach { note -> answered.getOrPut(note) { mutableSetOf() } += built.map { it.id } }
                     }
-                    Log.i(TAG, "${source.providerId}: ${update.moments.size} changes")
+                    Log.i(TAG, "${source.providerId}: ${update.moments.size} changes, ${update.read.size} already read")
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (e: Exception) {

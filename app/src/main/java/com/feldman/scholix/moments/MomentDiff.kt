@@ -173,7 +173,8 @@ sealed class Moment {
     data class Messages(val messages: List<MessageRow>) : Moment()
 }
 
-data class Update(val snapshot: Snapshot, val moments: List<Moment>)
+/** [read] are the notifications about messages that have been read since: no news, but nothing left to say either. */
+data class Update(val snapshot: Snapshot, val moments: List<Moment>, val read: List<WebtopNote> = emptyList())
 
 object MomentDiff {
     /**
@@ -211,7 +212,9 @@ object MomentDiff {
                 .takeIf { it.isNotEmpty() }?.let { moments += Moment.Messages(it) }
         }
         return Update(Snapshot(grades ?: previous.grades, days, attendance ?: previous.attendance,
-            messages?.let { rows -> (rows.map { it.id } + previous.messages.orEmpty()).distinct().take(200) } ?: previous.messages), moments)
+            messages?.let { rows -> (rows.map { it.id } + previous.messages.orEmpty()).distinct().take(200) } ?: previous.messages), moments,
+            // The newest message a notification fits decides: the same person may send the same subject twice.
+            notes.filter { note -> messages?.firstOrNull { note.isAbout(it) }?.read == true })
     }
 
     /**
