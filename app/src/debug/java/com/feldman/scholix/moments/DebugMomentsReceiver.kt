@@ -18,7 +18,7 @@ import kotlinx.coroutines.launch
  *   adb shell am broadcast -n com.feldman.scholix/.moments.DebugMomentsReceiver --es change grades
  *
  * `change`: reset (adds the demo account if missing and saves a baseline), grades, schedule,
- * attendance, all, republish. The result line lists each published card and the launcher's code.
+ * attendance, messages, all, republish. The result line lists each published card and the launcher's code.
  */
 class DebugMomentsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -52,8 +52,8 @@ class DebugMomentsReceiver : BroadcastReceiver() {
             return "baseline saved for demo ${demo.id}; launcher ${if (LauncherCards.available(context)) "found" else "missing"}"
         }
         demo ?: return "no demo account: send change=reset first"
-        val add = if (change == "all") setOf("grades", "schedule", "attendance") else setOf(change)
-        require(add.all { it in setOf("grades", "schedule", "attendance") }) { "unknown change '$change'" }
+        val add = if (change == "all") setOf("grades", "schedule", "attendance", "messages") else setOf(change)
+        require(add.all { it in setOf("grades", "schedule", "attendance", "messages") }) { "unknown change '$change'" }
         prefs.edit().putStringSet("demo_changes", prefs.getStringSet("demo_changes", emptySet()).orEmpty() + add).apply()
         return describe(WebtopMoments.check(context, demo.id))
     }

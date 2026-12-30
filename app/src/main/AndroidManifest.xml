@@ -102,6 +102,22 @@
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+        <!-- Reads only the Webtop app's notifications, and replaces each with its card (docs/launcher-cards.md). -->
+        <service
+            android:name=".moments.WebtopListener"
+            android:exported="true"
+            android:label="@string/webtop_listener"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.notification.default_filter_types"
+                android:value="alerting|silent" />
+            <meta-data
+                android:name="android.service.notification.disabled_filter_types"
+                android:value="ongoing" />
+        </service>
         <!-- Feldman Launcher asks for a look at Webtop when the Webtop app posts a notification (docs/launcher-cards.md). -->
         <receiver
             android:name=".moments.LauncherRefreshReceiver"

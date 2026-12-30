@@ -7,7 +7,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 /** Which Scholix page a card opens. */
-enum class CardPage { GRADES, SCHEDULE, ATTENDANCE }
+enum class CardPage { GRADES, SCHEDULE, ATTENDANCE, MESSAGES }
 
 /**
  * A launcher card, before it becomes the launcher's Bundle (LauncherCards). Kept plain so it can be
@@ -26,6 +26,8 @@ data class CardSpec(
     val expiresAt: Long,
     val dismissOnOpen: Boolean,
     val date: String = "",
+    /** The message to open, when the card is about one. */
+    val item: String = "",
 ) {
     /** The launcher's `content` JSON, cut to its limits. */
     fun content(): String {
@@ -38,7 +40,7 @@ data class CardSpec(
 
     fun toJson(): JSONObject = JSONObject().put("id", id).put("provider", providerId).put("page", page.name).put("title", title)
         .put("subtitle", subtitle).put("public", publicTitle).put("value", value).put("valueLabel", valueLabel)
-        .put("rows", JSONArray(rows.map { it.toJson() })).put("expires", expiresAt).put("dismiss", dismissOnOpen).put("date", date)
+        .put("rows", JSONArray(rows.map { it.toJson() })).put("expires", expiresAt).put("dismiss", dismissOnOpen).put("date", date).put("item", item)
 
     companion object {
         fun fromJson(o: JSONObject): CardSpec? = runCatching {
@@ -46,7 +48,7 @@ data class CardSpec(
             CardSpec(o.getString("id"), o.optString("provider"), CardPage.valueOf(o.getString("page")), o.optString("title"),
                 o.optString("subtitle"), o.optString("public"), o.optString("value"), o.optString("valueLabel"),
                 (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.map(CardRow::fromJson),
-                o.getLong("expires"), o.optBoolean("dismiss"), o.optString("date"))
+                o.getLong("expires"), o.optBoolean("dismiss"), o.optString("date"), o.optString("item"))
         }.getOrNull()
     }
 }
@@ -76,6 +78,7 @@ object MomentCards {
                 is Moment.Grades -> listOf(grades(providerId, moment.changes, now))
                 is Moment.ScheduleDay -> listOf(schedule(providerId, moment, now, zone, today))
                 is Moment.Attendance -> attendance(providerId, moment.events, now)
+                is Moment.Messages -> messages(providerId, moment.messages, now)
             }
         }
 
@@ -86,7 +89,7 @@ object MomentCards {
                 id = "grade:" + hash(providerId, c.row.key, c.occurrence.toString()), providerId = providerId, page = CardPage.GRADES,
                 title = c.row.subject.ifBlank { c.row.name }, subtitle = if (c.previous != null) "Grade changed" else "New grade",
                 publicTitle = if (c.previous != null) "Grade changed" else "New grade", value = c.row.grade, valueLabel = c.row.name,
-                rows = c.previous?.let { listOf(CardRow(text = c.row.name, lead = c.row.grade, note = c.row.date, was = it, mark = Mark.CHANGED)) }.orEmpty(),
+                rows = c.previous?.let { listOf(CardRow(text = c.row.name, lead = c.row.grade, note = day(c.row.date) ?: c.row.date, was = it, mark = Mark.CHANGED)) }.orEmpty(),
                 expiresAt = now + DAY_MS, dismissOnOpen = true)
         }
         val changed = changes.count { it.previous != null }
@@ -139,13 +142,36 @@ object MomentCards {
         // Each event is its own card, but a burst (a day of absences) must not take every launcher slot.
         if (events.size <= 2) return events.map { e ->
             CardSpec(id = "attendance:" + hash(providerId, e.key), providerId = providerId, page = CardPage.ATTENDANCE,
-                title = e.type.ifBlank { "Attendance" }, subtitle = listOf(e.subject, e.date).filter { it.isNotBlank() }.joinToString(" · "),
+                title = e.type.ifBlank { "Attendance" }, subtitle = listOf(e.subject, day(e.date) ?: e.date).filter { it.isNotBlank() }.joinToString(" · "),
                 publicTitle = "Attendance update", rows = listOf(row(e)), expiresAt = now + DAY_MS, dismissOnOpen = true)
         }
         return listOf(CardSpec(id = "attendance:" + hash(providerId, *events.map { it.key }.toTypedArray()), providerId = providerId,
             page = CardPage.ATTENDANCE, title = "${events.size} attendance events", subtitle = events.map { it.type }.distinct().joinToString(", "),
             publicTitle = "Attendance update", rows = events.map { row(it).copy(note = it.type) }, expiresAt = now + DAY_MS, dismissOnOpen = true))
     }
+
+    private fun messages(providerId: String, messages: List<MessageRow>, now: Long): List<CardSpec> {
+        if (messages.size <= 2) return messages.map { m ->
+            CardSpec(id = "message:" + hash(providerId, m.id), providerId = providerId, page = CardPage.MESSAGES,
+                title = m.subject.ifBlank { m.sender }.ifBlank { "New message" }, subtitle = m.sender, publicTitle = "New message",
+                rows = listOf(CardRow(text = m.sender, lead = m.time, note = if (m.files) "Has files" else "")),
+                expiresAt = now + DAY_MS, dismissOnOpen = true, item = m.id)
+        }
+        return listOf(CardSpec(id = "messages:" + hash(providerId, *messages.map { it.id }.toTypedArray()), providerId = providerId,
+            page = CardPage.MESSAGES, title = "${messages.size} new messages", subtitle = messages.map { it.sender }.distinct().joinToString(", "),
+            publicTitle = "New messages", rows = messages.map { CardRow(text = it.subject, lead = it.time, note = it.sender) },
+            expiresAt = now + DAY_MS, dismissOnOpen = true))
+    }
+
+    /** The day as dd/MM/yyyy, the way Webtop's app writes it, or null when [date] is something else. */
+    fun day(date: String): String? = Regex("""(\d{4})-(\d{2})-(\d{2}).*""").matchEntire(date)?.destructured?.let { (y, m, d) -> "$d/$m/$y" }
+        ?: date.takeIf { Regex("""\d{2}/\d{2}/\d{4}""").matches(it) }
+
+    /** The same student can be connected twice. Their second card is the first one again, not another. */
+    fun once(card: CardSpec, shown: List<CardSpec>): CardSpec =
+        shown.firstOrNull { it.said() == card.said() }?.let { card.copy(id = it.id, providerId = it.providerId) } ?: card
+
+    private fun CardSpec.said() = listOf(page, title, subtitle, value, valueLabel, rows, date, item)
 
     /** Webtop dates come as dd/MM/yyyy or yyyy-MM-dd; the lead has room for 12 characters. */
     private fun shortDate(date: String): String = when {

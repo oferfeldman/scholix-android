@@ -4,13 +4,20 @@ Requested by the user on 30 December 2026 (from the Feldman Launcher thread). Wh
 
 - a new or changed grade: its grade in that test;
 - a changed schedule: the new day;
-- a new attendance event.
+- a new attendance event;
+- a new message: its subject and sender (added the same day, with the listener below).
 
 Scholix never posts a notification of its own for this.
 
 ## Flow
 
-1. **The hint.** Feldman Launcher sees a notification from `com.smartschool.webtop` (Webtop's Android app, checked in [webtop-sign-in.md](webtop-sign-in.md)). It sends the explicit broadcast `com.feldman.launcher.action.REFRESH_CONTEXT_CARDS` to `LauncherRefreshReceiver`. The receiver is exported and declares `com.feldman.launcher.watch_notifications` in its meta-data. The extras are `launcher_package`, `reason` (`notification`, `startup`, `unlock` or `approval`) and `notification_package`. The notification's text is never passed.
+1. **The notification.** `WebtopListener` is Scholix's own notification listener. It ignores every app but `com.smartschool.webtop`, and works once Scholix has notification access. Each Webtop notification starts one look, and the look knows what it says (`WebtopNote`):
+   - message: title `<name>, נושא: <subject>`, text `הודעה חדשה מאת <sender>`;
+   - grade: `נרשם לך ציון ב<test> ב<subject> בתאריך <dd/MM/yyyy>`.
+
+   A message or grade it names becomes a card even on the first look. Once the launcher answers `ok` or `dismissed` for that card, Scholix clears the notification. A notification that matches no card is never cleared, and neither are schedule and attendance ones, because their wording is not known yet.
+
+   **Without notification access**, the launcher's hint does the same job and nothing is cleared: Feldman Launcher sees a notification from `com.smartschool.webtop` (Webtop's Android app, checked in [webtop-sign-in.md](webtop-sign-in.md)). It sends the explicit broadcast `com.feldman.launcher.action.REFRESH_CONTEXT_CARDS` to `LauncherRefreshReceiver`. The receiver is exported and declares `com.feldman.launcher.watch_notifications` in its meta-data. The extras are `launcher_package`, `reason` (`notification`, `startup`, `unlock` or `approval`) and `notification_package`. The notification's text is never passed.
 2. **Treat it as a hint.** Any app can send the broadcast, so the receiver ignores it unless all of these hold:
    - `launcher_package` is `com.feldman.launcher`;
    - the card provider `com.feldman.launcher.context_suggestions` resolves to that package.
@@ -21,7 +28,8 @@ Scholix never posts a notification of its own for this.
 3. **The look** (`WebtopMoments.check`). For every Webtop account, Scholix fetches:
    - grades;
    - today's and tomorrow's updated schedule (tomorrow only within the same Webtop week, Sunday to Friday);
-   - the current semester's attendance.
+   - the current semester's attendance;
+   - the first page of the inbox. Only the list: opening a message tells its sender it was read. New means unread and above every message seen before.
 
    It compares them with the copy saved in `launcher_moments` (`MomentDiff`):
    - **First success** of a part only saves a baseline.
@@ -36,6 +44,8 @@ Scholix never posts a notification of its own for this.
    | One grade | The subject | `value` = grade, `value_label` = test, the old grade in `was` |
    | Several grades | "3 new grades" | One card, a row per test |
    | Schedule | "Today's / Tomorrow's schedule changed" | The whole new day, marked |
+   | One or two messages | The subject | One card each: sender, time, whether it has files. Opens that message |
+   | More messages | "3 new messages" | One card, a row per message |
    | Attendance | The event type | One card per event; three or more become one card |
 
    Every card has these settings:

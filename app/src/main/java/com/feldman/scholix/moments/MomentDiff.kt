@@ -33,6 +33,9 @@ data class AttendanceEvent(val type: String, val date: String, val subject: Stri
     val key: String get() = listOf(type, date, subject, teacher, remark).joinToString("\u0001")
 }
 
+/** One message in the inbox, as the list shows it. Its body stays unread: fetching it tells the sender it was read. */
+data class MessageRow(val id: String, val sender: String, val subject: String, val time: String, val read: Boolean, val files: Boolean)
+
 /** A fetch that came back as Webtop's error result (`login_failed`, `server_unreachable`, ...). */
 class FetchError(val code: String) : Exception(code)
 
@@ -83,6 +86,14 @@ object MomentParse {
         return events
     }
 
+    /** Newest first, as Webtop lists them. */
+    fun messages(rows: List<JSONObject>): List<MessageRow> = rows.mapNotNull { o ->
+        val id = clean(o.optString("messageId")).ifEmpty { return@mapNotNull null }
+        val sender = listOf(clean(o.optString("student_F_name")), clean(o.optString("student_L_name"))).filter { it.isNotEmpty() }.joinToString(" ")
+        MessageRow(id, sender, clean(o.optString("subject")), Regex("""\d{2}:\d{2}""").find(o.optString("sendingDate"))?.value.orEmpty(),
+            o.optInt("hasRead") != 0, o.optInt("filesWereAttached") > 0)
+    }
+
     private fun gradeText(value: Any?): String = when (value) {
         is Number -> value.toDouble().let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }
         null, JSONObject.NULL -> ""
@@ -98,6 +109,8 @@ data class Snapshot(
     val grades: List<GradeRow>? = null,
     val days: Map<String, List<Lesson>> = emptyMap(),
     val attendance: List<AttendanceEvent>? = null,
+    /** Ids of the messages seen, newest first. */
+    val messages: List<String>? = null,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         grades?.let { rows -> put("grades", JSONArray(rows.map { JSONArray(listOf(it.subject, it.name, it.date, it.grade)) })) }
@@ -110,6 +123,7 @@ data class Snapshot(
             }
         })
         attendance?.let { list -> put("attendance", JSONArray(list.map { JSONArray(listOf(it.type, it.date, it.subject, it.teacher, it.remark)) })) }
+        messages?.let { put("messages", JSONArray(it)) }
     }
 
     companion object {
@@ -131,7 +145,8 @@ data class Snapshot(
                     AttendanceEvent(it.optString(0), it.optString(1), it.optString(2), it.optString(3), it.optString(4))
                 }
             }
-            return Snapshot(grades, days, attendance)
+            val messages = json.optJSONArray("messages")?.let { a -> (0 until a.length()).map { a.optString(it) } }
+            return Snapshot(grades, days, attendance, messages)
         }
     }
 }
@@ -141,6 +156,7 @@ data class Fetched(
     val grades: Result<List<GradeRow>>,
     val days: Map<String, Result<List<Lesson>>>,
     val attendance: Result<List<AttendanceEvent>>,
+    val messages: Result<List<MessageRow>> = Result.failure(FetchError("not_fetched")),
 )
 
 /** A grade that is new, or whose value changed (`previous`). `occurrence` tells same-named tests apart. */
@@ -154,6 +170,7 @@ sealed class Moment {
     data class Grades(val changes: List<GradeChange>) : Moment()
     data class ScheduleDay(val date: String, val rows: List<LessonRow>) : Moment()
     data class Attendance(val events: List<AttendanceEvent>) : Moment()
+    data class Messages(val messages: List<MessageRow>) : Moment()
 }
 
 data class Update(val snapshot: Snapshot, val moments: List<Moment>)
@@ -163,12 +180,16 @@ object MomentDiff {
      * Compare a fresh look with the saved one. A part seen for the first time only becomes the baseline;
      * a part that failed keeps its saved copy and is never read as "everything was removed".
      * Days before [today] are dropped from the saved copy.
+     * Whatever [notes] name is news even when it was already there: Webtop itself just said so.
      */
-    fun update(previous: Snapshot, fetched: Fetched, today: String): Update {
+    fun update(previous: Snapshot, fetched: Fetched, today: String, notes: List<WebtopNote> = emptyList()): Update {
         val moments = mutableListOf<Moment>()
         val grades = fetched.grades.getOrNull()
-        if (grades != null && previous.grades != null) {
-            grades(previous.grades, grades).takeIf { it.isNotEmpty() }?.let { moments += Moment.Grades(it) }
+        if (grades != null) {
+            val changes = previous.grades?.let { grades(it, grades) }.orEmpty()
+            val named = grades.groupBy { it.key }.values.filter { it.size == 1 }.map { it.single() }
+                .filter { row -> changes.none { it.row == row } && notes.any { it.isAbout(row) } }.map { GradeChange(it, null, 0) }
+            (changes + named).takeIf { it.isNotEmpty() }?.let { moments += Moment.Grades(it) }
         }
         val days = previous.days.filterKeys { it >= today }.toMutableMap()
         for ((date, result) in fetched.days.toSortedMap()) {
@@ -181,7 +202,16 @@ object MomentDiff {
         if (attendance != null && previous.attendance != null) {
             attendance(previous.attendance, attendance).takeIf { it.isNotEmpty() }?.let { moments += Moment.Attendance(it) }
         }
-        return Update(Snapshot(grades ?: previous.grades, days, attendance ?: previous.attendance), moments)
+        val messages = fetched.messages.getOrNull()
+        if (messages != null) {
+            val seen = previous.messages?.toSet()
+            // Only what sits above the messages already seen: deleting one pulls an old one up from the next page.
+            val fresh = if (seen == null) emptySet() else messages.takeWhile { it.id !in seen }.toSet()
+            messages.filter { row -> !row.read && (row in fresh || notes.any { it.isAbout(row) }) }
+                .takeIf { it.isNotEmpty() }?.let { moments += Moment.Messages(it) }
+        }
+        return Update(Snapshot(grades ?: previous.grades, days, attendance ?: previous.attendance,
+            messages?.let { rows -> (rows.map { it.id } + previous.messages.orEmpty()).distinct().take(200) } ?: previous.messages), moments)
     }
 
     /**

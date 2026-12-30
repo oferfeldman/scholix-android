@@ -792,8 +792,11 @@ fun MainScreen(
             com.feldman.scholix.moments.CardPage.GRADES -> AppDest.Grades
             com.feldman.scholix.moments.CardPage.SCHEDULE -> AppDest.Schedule
             com.feldman.scholix.moments.CardPage.ATTENDANCE -> AppDest.Attendance
+            com.feldman.scholix.moments.CardPage.MESSAGES -> AppDest.Messages
         }
         navigateFromUser(destination, topLevel = true, providerId = request.providerId.takeIf { id -> platforms.any { it.id == id } })
+        if (request.page == com.feldman.scholix.moments.CardPage.MESSAGES && request.item.isNotEmpty())
+            navigateFromUser(AppDest.MessageDetail(request.providerId, request.item))
         com.feldman.scholix.moments.CardLinks.consume(request)
     }
     val currentScreen = backStack.backStack.lastOrNull() ?: startDestination

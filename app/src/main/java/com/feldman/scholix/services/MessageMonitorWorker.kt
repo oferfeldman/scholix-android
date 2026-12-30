@@ -16,6 +16,8 @@ import com.feldman.scholix.R
 import com.feldman.scholix.api.PlatformStorage
 import com.feldman.scholix.api.platforms.MailboxFolder
 import com.feldman.scholix.api.platforms.WebtopPlatform
+import com.feldman.scholix.moments.LauncherCards
+import com.feldman.scholix.moments.WebtopListener
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -24,6 +26,8 @@ import java.util.concurrent.TimeUnit
 class MessageMonitorWorker(private val context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return@withContext Result.success()
+        // Cards already tell about each message, by name.
+        if (WebtopListener.allowed(context) && LauncherCards.available(context)) return@withContext Result.success()
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Webtop messages", NotificationManager.IMPORTANCE_DEFAULT))
         val cache = context.getSharedPreferences("message_alerts", Context.MODE_PRIVATE)

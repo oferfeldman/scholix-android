@@ -16,9 +16,12 @@ import androidx.work.workDataOf
 import com.feldman.scholix.api.Platform
 import com.feldman.scholix.api.PlatformStorage
 import com.feldman.scholix.api.platforms.DemoPlatform
+import com.feldman.scholix.api.platforms.MailboxFolder
 import com.feldman.scholix.api.platforms.WebtopPlatform
+import com.feldman.scholix.ui.components.MessageHtml
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -96,13 +99,20 @@ object WebtopMoments {
             val today = LocalDate.now(zone)
             val now = System.currentTimeMillis()
             val cards = mutableListOf<CardSpec>()
+            val notes = WebtopListener.notes()
+            val answered = mutableMapOf<WebtopNote, MutableSet<String>>()
             for (source in sources(context).filter { onlyProvider == null || it.providerId == onlyProvider }) {
                 try {
                     val fetched = source.fetch(scheduleDates(today))
                     val key = "snapshot:${source.providerId}"
-                    val update = MomentDiff.update(Snapshot.fromJson(prefs.getString(key, null)?.let(::JSONObject)), fetched, today.toString())
+                    val update = MomentDiff.update(Snapshot.fromJson(prefs.getString(key, null)?.let(::JSONObject)), fetched, today.toString(), notes)
                     prefs.edit().putString(key, update.snapshot.toJson().toString()).apply()
-                    cards += MomentCards.build(source.providerId, update.moments, now, zone, today)
+                    update.moments.forEach { moment ->
+                        val built = MomentCards.build(source.providerId, listOf(moment), now, zone, today)
+                            .map { MomentCards.once(it, cards + cards(context)) }
+                        cards += built.filter { new -> cards.none { it.id == new.id } }
+                        notes.filter { it.isAnsweredBy(moment) }.forEach { note -> answered.getOrPut(note) { mutableSetOf() } += built.map { it.id } }
+                    }
                     Log.i(TAG, "${source.providerId}: ${update.moments.size} changes")
                 } catch (cancel: CancellationException) {
                     throw cancel
@@ -116,9 +126,23 @@ object WebtopMoments {
             saveCards(context, cards)
             cards.map { it to LauncherCards.publish(context, it) }.also { results ->
                 results.filter { it.second == "dismissed" }.forEach { dropCard(context, it.first.id) }
+                // The card says it all now. A notification without one stays where it is.
+                val taken = results.filter { it.second == "ok" || it.second == "dismissed" }.map { it.first.id }.toSet()
+                WebtopListener.clear(answered.filterValues { taken.containsAll(it) }.keys)
             }
         }
     }
+
+    private fun WebtopNote.isAnsweredBy(moment: Moment): Boolean = when (moment) {
+        is Moment.Grades -> moment.changes.take(8).any { isAbout(it.row) }
+        is Moment.Messages -> moment.messages.take(8).any { isAbout(it) }
+        // Webtop's words for these have not been seen yet, so its notification stays beside the card.
+        is Moment.ScheduleDay, is Moment.Attendance -> false
+    }
+
+    /** Every account has been looked at once, messages included. */
+    fun hasBaseline(context: Context): Boolean = prefs(context).all.filterKeys { it.startsWith("snapshot:") }.values
+        .let { all -> all.isNotEmpty() && all.all { "\"messages\"" in it.toString() } }
 
     /** The launcher keeps cards in memory only: give it the current ones again. */
     fun republish(context: Context): List<Pair<CardSpec, String?>> {
@@ -194,6 +218,11 @@ private class WebtopSource(private val context: Context, private val platform: W
             grades = attempt { MomentParse.grades(platform.getGrades("all", null, null)) },
             days = dates.associate { it.toString() to attempt { MomentParse.lessons(platform.getSchedule(WebtopMoments.dayIndex(it))) } },
             attendance = attempt { MomentParse.attendance(platform.getAttendanceEvents(year, semester)) },
+            messages = attempt {
+                MomentParse.messages(platform.mailbox.messages(MailboxFolder.INBOX, 1)).map {
+                    it.copy(sender = MessageHtml.plainText(it.sender).trim(), subject = MessageHtml.plainText(it.subject).trim())
+                }
+            },
         )
     }
 
@@ -241,7 +270,14 @@ internal class DemoSource(private val context: Context, private val platform: Pl
             }
             MomentParse.attendance(result)
         }
-        return Fetched(grades, days, attendance)
+        val messages = attempt {
+            val array = platform.getMessages(1)
+            val rows = (0 until array.length()).map { array.getJSONObject(it) }.map { JSONObject(it.toString()).put("student_F_name", it.optString("from")).put("sendingDate", it.optString("date")) }
+            val new = JSONObject().put("messageId", "DEMO-NEW").put("subject", "השיעור מחר").put("student_F_name", "רון").put("student_L_name", "נתניהו")
+                .put("sendingDate", LocalDate.now().toString() + "T19:40:00").put("hasRead", 0)
+            MomentParse.messages(if ("messages" in changes) listOf(new) + rows else rows)
+        }
+        return Fetched(grades, days, attendance, messages)
     }
 }
 
@@ -256,7 +292,10 @@ class WebtopMomentsWorker(context: Context, params: WorkerParameters) : Coroutin
         val attempt = inputData.getInt("attempt", 0)
         val startedAt = System.currentTimeMillis()
         val results = WebtopMoments.check(applicationContext)
-        WebtopMoments.afterCheck(applicationContext, reason, attempt, startedAt, foundChanges = results.isNotEmpty())
+        delay(1_000)
+        // One notification can be answered while another still waits for Webtop to catch up.
+        WebtopMoments.afterCheck(applicationContext, reason, attempt, startedAt,
+            foundChanges = results.isNotEmpty() && WebtopListener.notes().isEmpty())
         return Result.success()
     }
 }

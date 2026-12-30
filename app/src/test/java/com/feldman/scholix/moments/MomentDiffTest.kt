@@ -145,4 +145,69 @@ class MomentDiffTest {
         assertEquals(listOf(LocalDate.parse("2027-01-01")), WebtopMoments.scheduleDates(LocalDate.parse("2027-01-01"))) // Friday
         assertTrue(WebtopMoments.scheduleDates(LocalDate.parse("2027-01-02")).isEmpty()) // Saturday
     }
+
+    // The words Webtop really uses, with invented names.
+    private val messageNote = WebtopNote("m", "דני, נושא: Tomorrow's lesson", "הודעה חדשה מאת כהן רונית", 0)
+    private val gradeNote = WebtopNote("g", "דני, נרשם לך ציון במבחן 2: תנועה (*מבחן בכתב) בפיזיקה B1 בתאריך 24/12/2026",
+        "נרשם לך ציון במבחן 2: תנועה (*מבחן בכתב) בפיזיקה B1 בתאריך 24/12/2026", 0)
+    private fun message(id: String, subject: String = "Subject $id", sender: String = "כהן רונית", read: Boolean = false) = MessageRow(id, sender, subject, "19:40", read, false)
+    private fun inbox(vararg rows: MessageRow) = fetched().copy(messages = Result.success(rows.toList()))
+
+    @Test fun aNotificationIsMatchedToItsMessageAndGrade() {
+        assertTrue(messageNote.isAbout(message("1", "Tomorrow's lesson")))
+        assertTrue(!messageNote.isAbout(message("1", "Another subject")))
+        assertTrue(!messageNote.isAbout(message("1", "Tomorrow's lesson", "לוי דן")))
+        assertTrue(!messageNote.isAbout(message("1", "", "")))
+        assertTrue(gradeNote.isAbout(GradeRow("פיזיקה B1", "מבחן 2: תנועה (*מבחן בכתב)", "24/12/2026", "92")))
+        assertTrue(!gradeNote.isAbout(GradeRow("פיזיקה B1", "מבחן 2: תנועה (*מבחן בכתב)", "24/11/2026", "92")))
+        assertTrue(!gradeNote.isAbout(GradeRow("פיזיקה B1", "מבחן 3", "24/12/2026", "92")))
+        assertTrue(!gradeNote.isAbout(message("1", "מבחן 2")))
+    }
+
+    @Test fun onlyMessagesAboveTheSeenOnesAreNew() {
+        val seen = Snapshot(emptyList(), emptyMap(), emptyList(), listOf("3", "2"))
+        assertTrue(MomentDiff.update(Snapshot(), inbox(message("3")), today).moments.isEmpty())
+        val update = MomentDiff.update(seen, inbox(message("5", read = true), message("4"), message("3"), message("1")), today)
+        assertEquals(listOf("4"), (update.moments.single() as Moment.Messages).messages.map { it.id })
+        assertEquals(listOf("5", "4", "3", "1", "2"), update.snapshot.messages)
+        assertTrue(MomentDiff.update(update.snapshot, inbox(message("4"), message("3")), today).moments.isEmpty())
+        assertEquals(seen.messages, MomentDiff.update(seen, fetched(), today).snapshot.messages)
+        assertEquals(update.snapshot, Snapshot.fromJson(JSONObject(update.snapshot.toJson().toString())))
+    }
+
+    @Test fun whatWebtopNamesIsNewsEvenOnTheFirstLook() {
+        val grade = GradeRow("פיזיקה B1", "מבחן 2: תנועה (*מבחן בכתב)", "24/12/2026", "92")
+        val update = MomentDiff.update(Snapshot(), fetched(grades = Result.success(listOf(grade, GradeRow("Math", "Test", "", "80"))))
+            .copy(messages = Result.success(listOf(message("1", "Tomorrow's lesson"), message("2")))), today, listOf(messageNote, gradeNote))
+        assertEquals(listOf(grade), (update.moments[0] as Moment.Grades).changes.map { it.row })
+        assertEquals(listOf("1"), (update.moments[1] as Moment.Messages).messages.map { it.id })
+        val cards = MomentCards.build("p", update.moments, 0, ZoneId.of("Asia/Jerusalem"), LocalDate.parse(today))
+        assertEquals("Tomorrow's lesson", cards[1].title)
+        assertEquals("New message", cards[1].publicTitle)
+        assertEquals("1", cards[1].item)
+        assertEquals(cards[1], CardSpec.fromJson(cards[1].toJson()))
+    }
+
+    @Test fun aStudentConnectedTwiceGetsOneCard() {
+        fun cards(provider: String, vararg messages: MessageRow) =
+            MomentCards.build(provider, listOf(Moment.Messages(messages.toList())), 0, ZoneId.of("Asia/Jerusalem"), LocalDate.parse(today))
+        val first = cards("a", message("1"))
+        assertEquals(first.single(), MomentCards.once(cards("b", message("1")).single(), first))
+        assertEquals("b", MomentCards.once(cards("b", message("2")).single(), first).providerId)
+    }
+
+    @Test fun webtopServerDatesMatchItsNotifications() {
+        val name = "מבחן 2: תנועה (*מבחן בכתב)"
+        assertEquals("24/12/2026", MomentCards.day("2026-12-24T00:00:00"))
+        assertNull(MomentCards.day("soon"))
+        assertTrue(gradeNote.isAbout(GradeRow("פיזיקה B1", name, "2026-12-24T00:00:00", "92")))
+        assertTrue(!gradeNote.isAbout(GradeRow("פיזיקה B1", name, "2026-11-24T00:00:00", "92")))
+    }
+
+    @Test fun messageTimesAreHoursAndMinutes() {
+        fun time(date: String) = MomentParse.messages(listOf(JSONObject().put("messageId", "1").put("sendingDate", date))).single().time
+        assertEquals("19:40", time("2026-12-30T19:40:00"))
+        assertEquals("19:40", time("30/12/2026 19:40"))
+        assertEquals("", time("2026-12-30"))
+    }
 }

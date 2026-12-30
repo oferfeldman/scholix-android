@@ -33,6 +33,7 @@ object LauncherCards {
                 CardPage.GRADES -> R.drawable.ic_docs
                 CardPage.SCHEDULE -> R.drawable.ic_schedule
                 CardPage.ATTENDANCE -> R.drawable.ic_alarm
+                CardPage.MESSAGES -> R.drawable.ic_message
             })
             putLong("expires_at", card.expiresAt)
             putParcelable("action", openIntent(context, card))
@@ -59,6 +60,7 @@ object LauncherCards {
             .putExtra(CardLinks.EXTRA_PAGE, card.page.name)
             .putExtra(CardLinks.EXTRA_PROVIDER, card.providerId)
             .putExtra(CardLinks.EXTRA_DATE, card.date)
+            .putExtra(CardLinks.EXTRA_ITEM, card.item)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         return PendingIntent.getActivity(context, card.id.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
@@ -70,8 +72,9 @@ object CardLinks {
     const val EXTRA_PAGE = "card_page"
     const val EXTRA_PROVIDER = "card_provider"
     const val EXTRA_DATE = "card_date"
+    const val EXTRA_ITEM = "card_item"
 
-    data class Request(val page: CardPage, val providerId: String, val date: String, val at: Long)
+    data class Request(val page: CardPage, val providerId: String, val date: String, val at: Long, val item: String = "")
 
     private val pendingRequest = MutableStateFlow<Request?>(null)
     val pending = pendingRequest.asStateFlow()
@@ -83,7 +86,8 @@ object CardLinks {
         if (intent?.action != ACTION) return
         val page = runCatching { CardPage.valueOf(intent.getStringExtra(EXTRA_PAGE).orEmpty()) }.getOrNull() ?: return
         val date = intent.getStringExtra(EXTRA_DATE).orEmpty().takeIf { Regex("""\d{4}-\d{2}-\d{2}""").matches(it) }.orEmpty()
-        pendingRequest.value = Request(page, intent.getStringExtra(EXTRA_PROVIDER).orEmpty(), date, System.currentTimeMillis())
+        pendingRequest.value = Request(page, intent.getStringExtra(EXTRA_PROVIDER).orEmpty(), date, System.currentTimeMillis(),
+            intent.getStringExtra(EXTRA_ITEM).orEmpty())
         if (page == CardPage.SCHEDULE && date.isNotEmpty()) pendingDay.value = date
     }
 

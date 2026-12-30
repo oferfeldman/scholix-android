@@ -33,4 +33,4 @@ Locker is the single top-level locker page. Keep Contents and the Lockerim integ
 
 Use an emulator for Android UX previews. Do not remotely access the user's physical Pixel 10 Pro unless the user explicitly requests it again.
 
-On 30 December 2026 the user asked for Webtop updates to appear as Feldman Launcher cards: when the Webtop app notifies, Scholix finds what changed and publishes a grade, schedule or attendance card, never a notification of its own (docs/launcher-cards.md).
+On 30 December 2026 the user asked for Webtop updates to appear as Feldman Launcher cards: when the Webtop app notifies, Scholix finds what changed and publishes a grade, schedule or attendance card, never a notification of its own (docs/launcher-cards.md). Later that day they asked Scholix to take over Webtop's messages too: Scholix listens to the Webtop app's notifications, shows new messages as cards, and clears a notification only once its card is up.
