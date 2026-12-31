@@ -3,9 +3,19 @@ package com.feldman.scholix.webtop
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import com.feldman.motion.MotionButtonDefaults
+import com.feldman.motion.MotionButtonState
+import com.feldman.motion.MotionSpecs
+import com.feldman.motion.rememberMotionLevel
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -71,8 +81,8 @@ import java.io.File
 import java.time.LocalDate
 
 private enum class HomeworkTab(val label: String) {
-    BY_DUE("By due"),
-    BY_SUBJECT("By subject"),
+    BY_DUE("Due date"),
+    BY_SUBJECT("Subject"),
     FILES("Files"),
 }
 
@@ -109,6 +119,13 @@ fun WebtopHomeworkPage(
     var statusFilterIndex by rememberSaveable(provider.id) { mutableIntStateOf(HomeworkStatusFilter.ALL.ordinal) }
     val statusFilter = HomeworkStatusFilter.entries[statusFilterIndex.coerceIn(0, HomeworkStatusFilter.entries.lastIndex)]
     var query by rememberSaveable(provider.id) { mutableStateOf("") }
+    var searching by rememberSaveable(provider.id) { mutableStateOf(false) }
+    val searchFocus = remember { FocusRequester() }
+    fun closeSearch() {
+        query = ""
+        searching = false
+    }
+    BackHandler(searching) { closeSearch() }
     var loading by remember(provider.id) { mutableStateOf(false) }
     var pullRefreshing by remember { mutableStateOf(false) }
     var error by remember(provider.id) { mutableStateOf<String?>(null) }
@@ -284,12 +301,6 @@ fun WebtopHomeworkPage(
     val today = remember(snapshot.today) { parseIsoDate(snapshot.today) ?: LocalDate.now() }
     val weekEnd = remember(snapshot.weekEnd) { parseIsoDate(snapshot.weekEnd) }
 
-    val openCount = remember(snapshot.items) { snapshot.items.count { !it.isDone } }
-    val doneCount = remember(snapshot.items) { snapshot.items.count { it.isDone } }
-    val overdueCount = remember(snapshot.items, today) {
-        snapshot.items.count { !it.isDone && it.dueDateOrNull()?.isBefore(today) == true }
-    }
-
     val filteredDueItems = remember(snapshot.items, statusFilter, effectiveQuery) {
         val terms = effectiveQuery.split(Regex("\\s+")).filter { it.isNotBlank() }
         snapshot.items.filter { item ->
@@ -353,83 +364,70 @@ fun WebtopHomeworkPage(
                 Item { coursePicker() }
             }
 
-            // Expressive Weekly Progress Hero
             if (!filesOnly) {
-                Item {
-                    WeeklyProgressHero(
-                        weekStart = snapshot.weekStart,
-                        weekEnd = snapshot.weekEnd,
-                        weekDone = snapshot.weekDone,
-                        weekTotal = snapshot.weekTotal,
-                        openCount = openCount,
-                        overdueCount = overdueCount,
-                        doneCount = doneCount,
-                    )
-                }
-
-                // Sliding Mode Picker right on the page
                 Item {
                     MotionSegmentedPicker(
                         options = HomeworkTab.entries.map { it.label },
-                        icons = null,
                         selectedIndex = activeTabIndex,
-                        onSelected = { activeTabIndex = it },
+                        onSelected = {
+                            if (activeTab == HomeworkTab.FILES && query.isNotEmpty()) searching = true
+                            activeTabIndex = it
+                        },
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
+            if (activeTab == HomeworkTab.BY_DUE && snapshot.weekTotal > 0 && !searching) {
+                Item {
+                    WeeklyProgressHero(snapshot.weekStart, snapshot.weekEnd, snapshot.weekDone, snapshot.weekTotal)
+                }
+            }
 
-            // Search bar + Refresh circle button
             Item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        placeholder = {
-                            Text(if (activeTab == HomeworkTab.FILES) "Search files" else "Search homework")
-                        },
-                        shape = RoundedCornerShape(28.dp),
-                        trailingIcon = if (query.isNotEmpty()) {
-                            { IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, contentDescription = "Clear search") } }
-                        } else null,
-                    )
-                    FilledTonalIconButton(
-                        onClick = { if (!loading) refreshTrigger++ },
-                        enabled = !loading,
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        if (loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                        else Icon(Icons.Default.Refresh, contentDescription = "Refresh homework")
+                    if (searching || activeTab == HomeworkTab.FILES) {
+                        if (searching) LaunchedEffect(Unit) { searchFocus.requestFocus() }
+                        TextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            modifier = Modifier.weight(1f).focusRequester(searchFocus),
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
+                            singleLine = true,
+                            placeholder = { Text(if (activeTab == HomeworkTab.FILES) "Search files" else "Search homework") },
+                            leadingIcon = { Icon(Icons.Default.Search, null) },
+                            shape = CircleShape,
+                            colors = TextFieldDefaults.colors(
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                            ),
+                            trailingIcon = if (searching || query.isNotEmpty()) {
+                                { IconButton(onClick = ::closeSearch) { Icon(Icons.Default.Close, "Close search") } }
+                            } else null,
+                        )
+                    } else {
+                        StatusFilters(statusFilterIndex, { statusFilterIndex = it }, Modifier.weight(1f))
+                        HomeworkTool(Icons.Default.Search, "Search homework") { searching = true }
+                    }
+                    if (loading) {
+                        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                        }
+                    } else {
+                        HomeworkTool(Icons.Default.Refresh, "Refresh") { refreshTrigger++ }
                     }
                 }
+            }
+            if (searching && activeTab != HomeworkTab.FILES) {
+                Item { StatusFilters(statusFilterIndex, { statusFilterIndex = it }, Modifier.fillMaxWidth()) }
             }
 
             // Tab-specific filters
             when (activeTab) {
-                HomeworkTab.BY_DUE -> {
-                    Item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            HomeworkStatusFilter.entries.forEachIndexed { idx, filter ->
-                                val count = when (filter) {
-                                    HomeworkStatusFilter.ALL -> snapshot.items.size
-                                    HomeworkStatusFilter.OPEN -> openCount
-                                    HomeworkStatusFilter.DONE -> doneCount
-                                }
-                                FilterChip(
-                                    selected = statusFilterIndex == idx,
-                                    onClick = { statusFilterIndex = idx },
-                                    label = { Text("${filter.label} ($count)") },
-                                )
-                            }
-                        }
-                    }
-                }
+                HomeworkTab.BY_DUE -> Unit
                 HomeworkTab.BY_SUBJECT -> {
                     if (sortedSubjects.isNotEmpty()) {
                         Item {
@@ -519,7 +517,7 @@ fun WebtopHomeworkPage(
                     } else if (groupedByDue.isEmpty() && error == null) {
                         Item {
                             EmptyHomeworkCard(
-                                title = if (effectiveQuery.isNotBlank()) "No matching homework" else "All caught up",
+                                title = if (effectiveQuery.isNotBlank() || statusFilter == HomeworkStatusFilter.DONE) "No matching homework" else "All caught up",
                                 subtitle = if (effectiveQuery.isNotBlank()) "Try a different search or filter."
                                 else "No Webtop homework assignments in this view.",
                             )
@@ -555,8 +553,8 @@ fun WebtopHomeworkPage(
                     } else if (filteredSubjectItems.isEmpty()) {
                         Item {
                             EmptyHomeworkCard(
-                                title = "No homework in this subject",
-                                subtitle = "Assignments given in this subject will appear here.",
+                                title = "No matching homework",
+                                subtitle = if (subjectCursor != null) "Try another filter or load older homework." else "Try another subject or filter.",
                             )
                         }
                     } else {
@@ -574,29 +572,30 @@ fun WebtopHomeworkPage(
                                 }
                             }
                         }
-                        if (subjectCursor != null) {
-                            Item {
-                                MotionButton(
-                                    text = if (subjectLoading) "Loading…" else "Load older homework",
-                                    enabled = !subjectLoading,
-                                    onClick = {
-                                        val sid = selectedSubjectId ?: return@MotionButton
-                                        val cursor = subjectCursor ?: return@MotionButton
-                                        subjectLoading = true
-                                        scope.launch {
-                                            WebtopHomeworkStore.loadSubjectPage(context, provider, sid, cursor)
-                                                .onSuccess { (more, next) ->
-                                                    val existingIds = subjectItems.mapTo(mutableSetOf()) { it.id }
-                                                    subjectItems = subjectItems + more.filterNot { it.id in existingIds }
-                                                    subjectCursor = next
-                                                }
-                                                .onFailure { subjectError = "Could not load older homework." }
-                                            subjectLoading = false
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
+                    }
+                    if (subjectCursor != null && subjectError == null) {
+                        Item {
+                            MotionButton(
+                                text = if (subjectLoading) "Loading…" else "Load older homework",
+                                sizes = MotionButtonDefaults.sizes(height = 48.dp, fontSize = 16.sp),
+                                enabled = !subjectLoading,
+                                onClick = {
+                                    val sid = selectedSubjectId ?: return@MotionButton
+                                    val cursor = subjectCursor ?: return@MotionButton
+                                    subjectLoading = true
+                                    scope.launch {
+                                        WebtopHomeworkStore.loadSubjectPage(context, provider, sid, cursor)
+                                            .onSuccess { (more, next) ->
+                                                val existingIds = subjectItems.mapTo(mutableSetOf()) { it.id }
+                                                subjectItems = subjectItems + more.filterNot { it.id in existingIds }
+                                                subjectCursor = next
+                                            }
+                                            .onFailure { subjectError = "Could not load older homework." }
+                                        subjectLoading = false
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
                 }
@@ -662,110 +661,73 @@ fun WebtopHomeworkPage(
 }
 
 @Composable
-private fun WeeklyProgressHero(
-    weekStart: String,
-    weekEnd: String,
-    weekDone: Int,
-    weekTotal: Int,
-    openCount: Int,
-    overdueCount: Int,
-    doneCount: Int,
-) {
-    val progressTarget = if (weekTotal > 0) (weekDone.toFloat() / weekTotal).coerceIn(0f, 1f)
-    else if (openCount == 0 && doneCount > 0) 1f else 0f
-    val progress by animateFloatAsState(targetValue = progressTarget, label = "homework-progress")
-    val rangeLabel = remember(weekStart, weekEnd) {
-        val s = formatShortDate(weekStart)
-        val e = formatShortDate(weekEnd)
-        if (s.isNotBlank() && e.isNotBlank()) "$s – $e" else ""
-    }
+private fun HomeworkTool(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, click: () -> Unit) {
+    MotionButton(
+        icon = androidx.compose.ui.graphics.vector.rememberVectorPainter(icon),
+        onClick = click,
+        modifier = Modifier.size(48.dp).semantics { contentDescription = label },
+        sizes = MotionButtonDefaults.sizes(height = 48.dp, iconSize = 22.dp),
+        states = MotionButtonDefaults.states(default = MotionButtonState(
+            backgroundColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        )),
+    )
+}
 
-    MotionCard(
-        position = MotionItemPosition.Alone,
-        containerColor = MaterialTheme.colorScheme.primaryContainer,
-        contentPadding = 16.dp,
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = if (weekTotal > 0) "This week" else "Webtop homework",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontFamily = MotionFonts.feldman(weight = 700),
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                    val sub = if (weekTotal > 0) {
-                        listOf("$weekDone of $weekTotal completed", rangeLabel).filter { it.isNotBlank() }.joinToString(" · ")
-                    } else {
-                        if (openCount == 0) "No open assignments" else "$openCount open assignments"
-                    }
-                    Text(
-                        text = sub,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ) {
-                    Text(
-                        text = if (weekTotal > 0) "$weekDone/$weekTotal" else "$openCount",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontFamily = MotionFonts.feldman(weight = 700),
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    )
-                }
-            }
-
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(999.dp)),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.16f),
+@Composable
+private fun StatusFilters(selected: Int, select: (Int) -> Unit, modifier: Modifier) {
+    LazyRow(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        items(HomeworkStatusFilter.entries) { filter ->
+            FilterChip(
+                selected = selected == filter.ordinal,
+                onClick = { select(filter.ordinal) },
+                label = { Text(filter.label) },
+                shape = CircleShape,
+                border = null,
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                ),
             )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (overdueCount > 0) {
-                    StatPill(
-                        text = "$overdueCount overdue",
-                        container = MaterialTheme.colorScheme.errorContainer,
-                        content = MaterialTheme.colorScheme.onErrorContainer,
-                    )
-                }
-                StatPill(
-                    text = "$openCount open",
-                    container = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
-                    content = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-                if (doneCount > 0) {
-                    StatPill(
-                        text = "$doneCount done",
-                        container = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
-                        content = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                }
-            }
         }
     }
 }
 
 @Composable
-private fun StatPill(text: String, container: Color, content: Color) {
-    Surface(shape = RoundedCornerShape(999.dp), color = container, contentColor = content) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-        )
+private fun WeeklyProgressHero(weekStart: String, weekEnd: String, weekDone: Int, weekTotal: Int) {
+    val colors = MaterialTheme.colorScheme
+    val specs = MotionSpecs.withLevel(rememberMotionLevel())
+    val progress by animateFloatAsState(
+        weekDone.toFloat() / weekTotal, specs.cornerSpring(), label = "weekly-completion",
+    )
+    val range = listOf(formatShortDate(weekStart), formatShortDate(weekEnd))
+        .filter(String::isNotBlank).joinToString(" – ")
+    MotionCard(MotionItemPosition.Alone, containerColor = colors.primaryContainer) {
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+            Box(contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(
+                    progress = { progress.coerceIn(0f, 1f) },
+                    modifier = Modifier.size(64.dp),
+                    color = colors.primary,
+                    trackColor = colors.onPrimaryContainer.copy(alpha = 0.12f),
+                    strokeWidth = 6.dp,
+                )
+                if (weekDone == weekTotal) {
+                    Icon(Icons.Default.Check, null, Modifier.size(30.dp), tint = colors.onPrimaryContainer)
+                } else {
+                    Text("$weekDone/$weekTotal", style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold, color = colors.onPrimaryContainer)
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(if (weekDone == weekTotal) "Week complete" else "This week",
+                    style = MaterialTheme.typography.headlineSmall, fontFamily = MotionFonts.feldman(weight = 700),
+                    color = colors.onPrimaryContainer)
+                if (range.isNotBlank()) Text(range, style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onPrimaryContainer)
+            }
+        }
     }
 }
 
@@ -804,158 +766,70 @@ private fun WebtopHomeworkRow(
         overdue -> "Overdue · ${formatShortDate(item.due)}"
         else -> formatShortDate(item.due)
     }
-    val dueContainer = when {
-        item.isDone -> MaterialTheme.colorScheme.surfaceContainerHighest
-        overdue -> MaterialTheme.colorScheme.errorContainer
-        dueToday -> MaterialTheme.colorScheme.tertiaryContainer
-        else -> MaterialTheme.colorScheme.secondaryContainer
-    }
-    val dueContent = when {
-        item.isDone -> MaterialTheme.colorScheme.onSurfaceVariant
-        overdue -> MaterialTheme.colorScheme.onErrorContainer
-        dueToday -> MaterialTheme.colorScheme.onTertiaryContainer
-        else -> MaterialTheme.colorScheme.onSecondaryContainer
-    }
-    val checkBg by animateColorAsState(
-        targetValue = if (item.isDone) MaterialTheme.colorScheme.primary else Color.Transparent,
-        label = "done-bg",
+    val colors = MaterialTheme.colorScheme
+    val specs = MotionSpecs.withLevel(rememberMotionLevel())
+    val background by animateColorAsState(
+        if (item.isDone) colors.surfaceContainerLow else colors.surfaceContainer,
+        specs.colorTween(), label = "homework-background",
     )
 
     MotionCard(
         position = position,
-        containerColor = if (item.isDone) MaterialTheme.colorScheme.surfaceContainerLowest else MaterialTheme.colorScheme.surfaceContainerLow,
+        containerColor = background,
         contentPadding = 0.dp,
     ) {
         CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
             Row(
-                modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 14.dp),
+                modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 14.dp, end = 6.dp, top = 14.dp, bottom = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 SubjectIcon(
-                    subject = item.subjectName,
-                    size = 48.dp,
-                    iconSize = 24.dp,
-                    containerColor = if (item.isDone) MaterialTheme.colorScheme.surfaceContainerHighest else subjectPalette.color,
-                    iconColor = if (item.isDone) MaterialTheme.colorScheme.onSurfaceVariant else subjectPalette.onColor,
+                    subject = item.subjectName, size = 44.dp, iconSize = 24.dp,
+                    containerColor = if (item.isDone) colors.surfaceContainerHighest else subjectPalette.color,
+                    iconColor = if (item.isDone) colors.onSurfaceVariant else subjectPalette.onColor,
                 )
-
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = item.subjectName.ifBlank { "Homework" },
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                textDirection = TextDirection.Content,
-                                textDecoration = if (item.isDone) TextDecoration.LineThrough else TextDecoration.None,
-                            ),
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (item.isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        if (dueLabel.isNotBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = dueContainer,
-                                contentColor = dueContent,
-                            ) {
-                                Text(
-                                    text = dueLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        item.subjectName.ifBlank { "Homework" },
+                        style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content),
+                        fontWeight = FontWeight.Bold, color = if (item.isDone) colors.onSurfaceVariant else colors.onSurface,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                    val preview = item.text.ifBlank { item.lessonTopic }.replace(Regex("\\s+"), " ")
+                    if (preview.isNotBlank()) {
+                        Text(preview, style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
+                            color = colors.onSurfaceVariant, maxLines = if (item.isDone) 1 else 3, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (dueLabel.isNotBlank() || item.filesCount > 0) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (dueLabel.isNotBlank()) {
+                                Text(dueLabel, style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Ltr),
+                                    color = when {
+                                        overdue -> colors.error
+                                        dueToday -> colors.primary
+                                        else -> colors.onSurfaceVariant
+                                    }, modifier = Modifier.weight(1f, fill = false))
+                            }
+                            if (item.filesCount > 0) {
+                                Icon(Icons.Outlined.AttachFile, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+                                Text(item.filesCount.toString(), style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.semantics { contentDescription = "${item.filesCount} files" })
                             }
                         }
-                        if (item.filesCount > 0) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Icon(
-                                    Icons.Outlined.AttachFile,
-                                    contentDescription = "${item.filesCount} files",
-                                    modifier = Modifier.size(14.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text(
-                                    text = item.filesCount.toString(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-
-                    if (item.text.isNotBlank()) {
-                        Text(
-                            text = item.text.replace(Regex("\\s+"), " "),
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                textDirection = TextDirection.Content,
-                                textDecoration = if (item.isDone) TextDecoration.LineThrough else TextDecoration.None,
-                            ),
-                            color = if (item.isDone) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-
-                    val meta = listOf(
-                        item.teacherName,
-                        item.lessonTopic,
-                        if (item.lessonDate.isNotBlank()) formatShortDate(item.lessonDate) else "",
-                    ).filter { it.isNotBlank() }.joinToString(" · ")
-                    if (meta.isNotBlank()) {
-                        Text(
-                            text = meta,
-                            style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Content),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
                 }
-
-                // 48dp touch target for Done toggle
                 Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .clickable(enabled = !busy, onClickLabel = if (item.isDone) "Mark open" else "Mark done", onClick = onToggleDone),
+                    Modifier.size(48.dp).clip(CircleShape)
+                        .semantics { contentDescription = "Completed, ${item.subjectName}" }
+                        .toggleable(item.isDone, enabled = !busy, role = Role.Checkbox) { onToggleDone() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (busy) {
-                        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(checkBg)
-                                .then(
-                                    if (!item.isDone) Modifier.border(
-                                        BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
-                                        CircleShape,
-                                    ) else Modifier
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (item.isDone) {
-                                Icon(
-                                    Icons.Default.Check,
-                                    contentDescription = "Done",
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
+                    when {
+                        busy -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                        item.isDone -> Icon(Icons.Default.Check, null,
+                            Modifier.size(28.dp).background(colors.primary, CircleShape).padding(4.dp), tint = colors.onPrimary)
+                        else -> Icon(Icons.Outlined.RadioButtonUnchecked, null, Modifier.size(28.dp), tint = colors.outline)
                     }
                 }
             }
@@ -1147,7 +1021,7 @@ fun WebtopAssignmentDetailPage(
     ) {
         MotionScaffold(
             modifier = Modifier.fillMaxSize(),
-            topBar = { SettingsTopBar(item?.subjectName?.ifBlank { "Homework" } ?: "Homework", onBack) },
+            topBar = { SettingsTopBar("Assignment", onBack) },
         ) {
             if (loading && item == null) {
                 Item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -1177,75 +1051,69 @@ fun WebtopAssignmentDetailPage(
                 val today = LocalDate.now()
                 val overdue = !item.isDone && item.dueDateOrNull()?.isBefore(today) == true
 
-                // Subject Hero Card
+                val hasInstructions = item.text.isNotBlank()
+                // Keep the assignment and its instructions on one connected surface.
                 Item {
-                    MotionCard(
-                        position = MotionItemPosition.Alone,
-                        containerColor = palette.color,
-                        contentPadding = 16.dp,
-                    ) {
-                        CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            ) {
-                                SubjectIcon(
-                                    subject = item.subjectName,
-                                    size = 54.dp,
-                                    iconSize = 30.dp,
-                                    containerColor = Color.White.copy(alpha = 0.36f),
-                                    iconColor = palette.onColor,
-                                )
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(
-                                        text = item.subjectName.ifBlank { "Homework" },
-                                        style = MaterialTheme.typography.titleLarge.copy(textDirection = TextDirection.Content),
-                                        fontFamily = MotionFonts.feldman(weight = 700),
-                                        fontWeight = FontWeight.Bold,
-                                        color = palette.onColor,
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        MotionCard(
+                            position = if (hasInstructions) MotionItemPosition.Start else MotionItemPosition.Alone,
+                            containerColor = palette.color,
+                            contentPadding = 16.dp,
+                        ) {
+                            CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    SubjectIcon(
+                                        subject = item.subjectName,
+                                        size = 54.dp,
+                                        iconSize = 30.dp,
+                                        containerColor = palette.onColor.copy(alpha = 0.10f),
+                                        iconColor = palette.onColor,
                                     )
-                                    if (item.lessonTopic.isNotBlank()) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(
-                                            text = item.lessonTopic,
-                                            style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
-                                            color = palette.onColor.copy(alpha = 0.85f),
+                                            text = item.subjectName.ifBlank { "Homework" },
+                                            style = MaterialTheme.typography.titleLarge.copy(textDirection = TextDirection.Content),
+                                            fontFamily = MotionFonts.feldman(weight = 700),
+                                            fontWeight = FontWeight.Bold,
+                                            color = palette.onColor,
                                         )
-                                    }
-                                    val dueBadge = when {
-                                        item.isDone -> "Completed"
-                                        item.due.isBlank() -> "No due date"
-                                        overdue -> "Overdue · ${formatShortDate(item.due)}"
-                                        else -> "Due ${formatShortDate(item.due)}"
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = if (overdue) MaterialTheme.colorScheme.errorContainer else Color.White.copy(alpha = 0.36f),
-                                        contentColor = if (overdue) MaterialTheme.colorScheme.onErrorContainer else palette.onColor,
-                                    ) {
-                                        Text(
-                                            text = dueBadge,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                        )
+                                        if (item.lessonTopic.isNotBlank()) {
+                                            Text(
+                                                text = item.lessonTopic,
+                                                style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
+                                                color = palette.onColor.copy(alpha = 0.85f),
+                                            )
+                                        }
+                                        val dueBadge = when {
+                                            item.isDone -> "Completed"
+                                            item.due.isBlank() -> "No due date"
+                                            overdue -> "Overdue · ${formatShortDate(item.due)}"
+                                            else -> "Due ${formatShortDate(item.due)}"
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (overdue) MaterialTheme.colorScheme.errorContainer else palette.onColor.copy(alpha = 0.10f),
+                                            contentColor = if (overdue) MaterialTheme.colorScheme.onErrorContainer else palette.onColor,
+                                        ) {
+                                            Text(
+                                                text = dueBadge,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                }
-
-                // Full instructions card with selectable text & clickable links
-                if (item.text.isNotBlank()) {
-                    Title("Instructions")
-                    Item {
-                        MotionCard(
-                            position = MotionItemPosition.Alone,
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            contentPadding = 16.dp,
-                        ) {
-                            LinkifiedParagraphs(item.text)
+                        if (hasInstructions) {
+                            MotionCard(MotionItemPosition.End, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                                LinkifiedParagraphs(item.text)
+                            }
                         }
                     }
                 }
@@ -1253,6 +1121,8 @@ fun WebtopAssignmentDetailPage(
                 // Primary Done / Undo action
                 Item {
                     MotionButton(
+                        icon = if (item.isDone) "undo" else "check",
+                        sizes = MotionButtonDefaults.sizes(height = 56.dp, fontSize = 17.sp, iconSize = 22.dp),
                         text = when {
                             toggling -> "Saving…"
                             item.isDone -> "Mark as open"
