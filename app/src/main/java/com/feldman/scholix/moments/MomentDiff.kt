@@ -200,8 +200,11 @@ object MomentDiff {
             days[date] = lessons
         }
         val attendance = fetched.attendance.getOrNull()
-        if (attendance != null && previous.attendance != null) {
-            attendance(previous.attendance, attendance).takeIf { it.isNotEmpty() }?.let { moments += Moment.Attendance(it) }
+        if (attendance != null) {
+            val fresh = previous.attendance?.let { attendance(it, attendance) }.orEmpty()
+            val named = attendance.filter { event -> fresh.none { it.key == event.key } && notes.any { it.isAbout(event) } }
+                .distinctBy { it.key }
+            (fresh + named).takeIf { it.isNotEmpty() }?.let { moments += Moment.Attendance(it) }
         }
         val messages = fetched.messages.getOrNull()
         if (messages != null) {

@@ -264,4 +264,34 @@ class MomentDiffTest {
         assertFalse(note.isAbout(row("דנה לוי")))
         assertFalse(note.isAbout(row("")))
     }
+
+    @Test fun realAttendanceNotificationMatchesEventAndCardNotSchedule() {
+        val note = WebtopNote("a",
+            "עופר, נרשם לך *חיסור בפיזיקה B1 ב-31/12/2026 בשיעור 2       9:30 - 8:45",
+            "נרשם לך אירוע שיעור חדש: *חיסור", 0)
+        val event = AttendanceEvent("*חיסור", "31/12/2026", "פיזיקה B1", "סוכרי-פליישמן רוני", "")
+        assertTrue(note.isAboutAttendance())
+        assertTrue(note.isAbout(event))
+        assertFalse("another day must not match", note.isAbout(event.copy(date = "30/12/2026")))
+        assertFalse("another subject must not match", note.isAbout(event.copy(subject = "מתמטיקה")))
+        assertFalse("lesson-event alert is attendance, not a schedule change", note.isAboutSchedule("2026-12-31"))
+
+        // Even when Scholix already saved the event in its snapshot before Webtop's FCM arrived,
+        // the notification must still match so it gets cleared.
+        val saved = Snapshot(attendance = listOf(event))
+        val update = MomentDiff.update(saved, fetched(attendance = Result.success(listOf(event))), "2026-12-31", listOf(note))
+        assertEquals(listOf(event), (update.moments.single() as Moment.Attendance).events)
+
+        val card = MomentCards.build("p", update.moments, 0, ZoneId.of("Asia/Jerusalem"), LocalDate.parse("2026-12-31")).single()
+        assertTrue(note.isAbout(card))
+        assertFalse(note.isAbout(card.copy(subtitle = "פיזיקה B1 · 30/12/2026")))
+    }
+
+    @Test fun nonAbsenceLessonEventIsRecognizedAsAttendance() {
+        val note = WebtopNote("e", "עופר, נרשם לך אי הכנת שיעורי בית במתמטיקה ב-31/12/2026 בשיעור 4",
+            "נרשם לך אירוע שיעור חדש: אי הכנת שיעורי בית", 0)
+        assertTrue(note.isAboutAttendance())
+        assertTrue(note.isAbout(AttendanceEvent("אי הכנת שיעורי בית", "2026-12-31", "מתמטיקה", "T", "")))
+        assertFalse(note.isAboutSchedule("2026-12-31"))
+    }
 }

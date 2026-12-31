@@ -46,7 +46,7 @@ object WebtopMoments {
     private const val WORK = "webtop-moments"
     private const val WORK_AGAIN = "webtop-moments-again"
     private const val WORK_REPUBLISH = "webtop-moments-republish"
-    private const val MIN_GAP_MS = 60_000L
+    private const val MIN_GAP_MS = 15_000L
     /** Webtop can notify before its API has the change: look again this many times, this far apart. */
     private const val FOLLOW_UPS = 2
     private const val FOLLOW_UP_MINUTES = 3L
@@ -99,20 +99,23 @@ object WebtopMoments {
             val today = LocalDate.now(zone)
             val now = System.currentTimeMillis()
             val cards = mutableListOf<CardSpec>()
-            val notes = WebtopListener.notes()
+            val existing = cards(context)
+            val initialNotes = WebtopListener.notes()
             val answered = mutableMapOf<WebtopNote, MutableSet<String>>()
+            val seenMoments = mutableListOf<Pair<Moment, List<String>>>()
             for (source in sources(context).filter { onlyProvider == null || it.providerId == onlyProvider }) {
                 try {
                     val fetched = source.fetch(scheduleDates(today))
                     val key = "snapshot:${source.providerId}"
-                    val update = MomentDiff.update(Snapshot.fromJson(prefs.getString(key, null)?.let(::JSONObject)), fetched, today.toString(), notes)
+                    val update = MomentDiff.update(Snapshot.fromJson(prefs.getString(key, null)?.let(::JSONObject)), fetched, today.toString(), initialNotes)
                     prefs.edit().putString(key, update.snapshot.toJson().toString()).apply()
                     WebtopListener.clear(update.read)
                     update.moments.forEach { moment ->
                         val built = MomentCards.build(source.providerId, listOf(moment), now, zone, today)
-                            .map { MomentCards.once(it, cards + cards(context)) }
+                            .map { MomentCards.once(it, cards + existing) }
+                            .distinctBy { it.id }
                         cards += built.filter { new -> cards.none { it.id == new.id } }
-                        notes.filter { it.isAnsweredBy(moment) }.forEach { note -> answered.getOrPut(note) { mutableSetOf() } += built.map { it.id } }
+                        seenMoments += moment to built.map { it.id }
                     }
                     Log.i(TAG, "${source.providerId}: ${update.moments.size} changes, ${update.read.size} already read")
                 } catch (cancel: CancellationException) {
@@ -123,13 +126,28 @@ object WebtopMoments {
                     source.done()
                 }
             }
-            if (cards.isEmpty()) return@withContext emptyList()
-            saveCards(context, cards)
-            cards.map { it to LauncherCards.publish(context, it) }.also { results ->
+            // Re-read active Webtop notifications so one that arrived during the fetch is cleared immediately too.
+            val allNotes = (initialNotes + WebtopListener.notes()).distinctBy { it.key }
+            seenMoments.forEach { (moment, ids) ->
+                allNotes.filter { it.isAnsweredBy(moment) }.forEach { note -> answered.getOrPut(note) { mutableSetOf() } += ids }
+            }
+            // If Webtop's FCM arrived after Scholix already published a card for that event (e.g. schedule or attendance),
+            // verify the saved card with the launcher and clear the duplicate Webtop notification.
+            val toVerify = mutableListOf<CardSpec>()
+            allNotes.filter { it !in answered }.forEach { note ->
+                existing.filter { note.isAbout(it) }.forEach { saved ->
+                    if (cards.none { it.id == saved.id } && toVerify.none { it.id == saved.id }) toVerify += saved
+                    answered.getOrPut(note) { mutableSetOf() } += saved.id
+                }
+            }
+            if (cards.isNotEmpty()) saveCards(context, cards)
+            val publishList = cards + toVerify
+            if (publishList.isEmpty()) return@withContext emptyList()
+            publishList.map { it to LauncherCards.publish(context, it) }.also { results ->
                 results.filter { it.second == "dismissed" }.forEach { dropCard(context, it.first.id) }
                 // The card says it all now. A notification without one stays where it is.
                 val taken = results.filter { it.second == "ok" || it.second == "dismissed" }.map { it.first.id }.toSet()
-                WebtopListener.clear(answered.filterValues { taken.containsAll(it) }.keys)
+                WebtopListener.clear(answered.filterValues { it.isNotEmpty() && taken.containsAll(it) }.keys)
             }
         }
     }
@@ -138,7 +156,18 @@ object WebtopMoments {
         is Moment.Grades -> moment.changes.take(8).any { isAbout(it.row) }
         is Moment.Messages -> moment.messages.take(8).any { isAbout(it) }
         is Moment.ScheduleDay -> isAboutSchedule(moment.date)
-        is Moment.Attendance -> isAboutAttendance()
+        is Moment.Attendance -> moment.events.any { isAbout(it) } || isAboutAttendance()
+    }
+
+    /** Clears a newly posted Webtop notification immediately if an already-saved card answers it. Returns true if cleared. */
+    fun clearIfCovered(context: Context, note: WebtopNote): Boolean {
+        val matching = cards(context).filter { note.isAbout(it) }
+        if (matching.isEmpty()) return false
+        val results = matching.map { it to LauncherCards.publish(context, it) }
+        results.filter { it.second == "dismissed" }.forEach { dropCard(context, it.first.id) }
+        val covered = results.all { it.second == "ok" || it.second == "dismissed" }
+        if (covered) WebtopListener.clear(listOf(note))
+        return covered
     }
 
     /** Every account has been looked at once, messages included. */
@@ -159,8 +188,9 @@ object WebtopMoments {
     }
 
     @Synchronized private fun saveCards(context: Context, new: List<CardSpec>) {
-        val ids = new.map { it.id }.toSet()
-        val kept = (cards(context).filterNot { it.id in ids } + new).takeLast(MAX_CARDS)
+        val deduped = new.distinctBy { it.id }
+        val ids = deduped.map { it.id }.toSet()
+        val kept = (cards(context).distinctBy { it.id }.filterNot { it.id in ids } + deduped).takeLast(MAX_CARDS)
         prefs(context).edit().putString("cards", JSONArray(kept.map { it.toJson() }).toString()).apply()
     }
 

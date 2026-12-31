@@ -2,21 +2,47 @@ package com.feldman.scholix.moments
 
 /** One notification of the Webtop app. */
 data class WebtopNote(val key: String, val title: String, val text: String, val postedAt: Long) {
-    private val words = plain("$title $text")
+    private val combined = "$title $text"
+    private val words = plain(combined)
 
     /** "New message from <sender>", with the subject in the title. */
     fun isAbout(message: MessageRow): Boolean = MESSAGE in text && namesPerson(message.sender) && names(message.subject)
 
     /** "A grade was entered for you in <test> in <subject> on <date>". */
-    fun isAbout(grade: GradeRow): Boolean = GRADE in text && names(grade.name) && names(grade.subject) &&
-        // The same test name comes back every term, so the day must fit too when both say one.
-        (DATE.find(text)?.value to MomentCards.day(grade.date)).let { (said, saved) -> said == null || saved == null || said == saved }
+    fun isAbout(grade: GradeRow): Boolean = GRADE in combined && names(grade.name) && names(grade.subject) && dateMatches(grade.date)
 
-    /** Webtop's exact words for these two have not been seen, so the topic is enough, and the day when it says one. */
-    fun isAboutSchedule(date: String): Boolean = SCHEDULE.any { it in "$title $text" } &&
-        (DATE.find("$title $text")?.value.let { it == null || it == MomentCards.day(date) })
+    /** "<name>, נרשם לך <type> ב<subject> ב-<dd/MM/yyyy> בשיעור <n>" / "נרשם לך אירוע שיעור חדש: <type>". */
+    fun isAbout(event: AttendanceEvent): Boolean = isAboutAttendance() && names(event.type) &&
+        (event.subject.isBlank() || names(event.subject)) && dateMatches(event.date)
 
-    fun isAboutAttendance(): Boolean = ATTENDANCE.any { it in "$title $text" }
+    /** Schedule change wording is matched by schedule topic words (never lesson-event attendance alerts) and the day when given. */
+    fun isAboutSchedule(date: String): Boolean = !isAboutAttendance() && MESSAGE !in text && GRADE !in combined &&
+        SCHEDULE.any { it in combined } && dateMatches(date)
+
+    fun isAboutAttendance(): Boolean = ATTENDANCE.any { it in combined }
+
+    /** Whether a notification matches a card Scholix already published (e.g. when FCM arrives after a poll). */
+    fun isAbout(card: CardSpec): Boolean = when (card.page) {
+        CardPage.SCHEDULE -> card.date.isNotBlank() && isAboutSchedule(card.date)
+        CardPage.ATTENDANCE -> isAboutAttendance() &&
+            (names(card.title) || card.rows.any { names(it.note) }) &&
+            (card.rows.isEmpty() || card.rows.any { it.text.isBlank() || names(it.text) }) &&
+            (DATE.find(combined)?.value.let { said ->
+                if (said == null) true
+                else if (DATE.containsMatchIn(card.subtitle)) said in card.subtitle
+                else card.rows.isEmpty() || card.rows.any { it.lead.isBlank() || said.startsWith(it.lead) }
+            })
+        CardPage.GRADES -> GRADE in combined &&
+            (names(card.title) && (card.valueLabel.isBlank() || names(card.valueLabel)) ||
+                card.rows.any { names(it.text) && (it.note.isBlank() || names(it.note)) })
+        CardPage.MESSAGES -> MESSAGE in text &&
+            (names(card.title) && (card.subtitle.isBlank() || namesPerson(card.subtitle)) ||
+                card.rows.any { names(it.text) && (it.note.isBlank() || namesPerson(it.note)) })
+    }
+
+    /** The same test or attendance type repeats across days, so the day must fit too when both say one. */
+    private fun dateMatches(date: String): Boolean =
+        (DATE.find(combined)?.value to MomentCards.day(date)).let { (said, saved) -> said == null || saved == null || said == saved }
 
     /** The notification puts the family name first and the inbox puts it last. */
     private fun namesPerson(name: String): Boolean {
@@ -31,8 +57,8 @@ data class WebtopNote(val key: String, val title: String, val text: String, val 
     companion object {
         private const val MESSAGE = "הודעה חדשה"
         private const val GRADE = "ציון"
-        private val SCHEDULE = listOf("מערכת", "שיעור", "מילוי מקום")
-        private val ATTENDANCE = listOf("נוכחות", "איחור", "חיסור", "היעדר", "התנהגות")
+        private val SCHEDULE = listOf("מערכת", "מילוי מקום", "ביטול שיעור", "שינוי שיעור", "שינוי בשיעור", "החלפת שיעור", "התבטל")
+        private val ATTENDANCE = listOf("אירוע שיעור", "נוכחות", "איחור", "חיסור", "היעדר", "התנהגות")
         private val DATE = Regex("""\d{2}/\d{2}/\d{4}""")
 
         /** Webtop spaces and marks the same words differently in its app and its server. */

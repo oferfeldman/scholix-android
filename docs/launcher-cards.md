@@ -13,9 +13,10 @@ Scholix never posts a notification of its own for this.
 
 1. **The notification.** `WebtopListener` is Scholix's own notification listener. It ignores every app but `com.smartschool.webtop`, and works once Scholix has notification access. Each Webtop notification starts one look, and the look knows what it says (`WebtopNote`):
    - message: title `<name>, נושא: <subject>`, text `הודעה חדשה מאת <sender>`;
-   - grade: `נרשם לך ציון ב<test> ב<subject> בתאריך <dd/MM/yyyy>`.
+   - grade: `נרשם לך ציון ב<test> ב<subject> בתאריך <dd/MM/yyyy>`;
+   - attendance / lesson event: title `<name>, נרשם לך <type> ב<subject> ב-<dd/MM/yyyy> בשיעור <n> ...`, text `נרשם לך אירוע שיעור חדש: <type>`.
 
-   A message or grade it names becomes a card even on the first look. Once the launcher answers `ok` or `dismissed` for that card, Scholix clears the notification. Schedule and attendance notifications are matched by topic words (and the day, when they give one), since Webtop's exact wording for them has not been seen. A notification that matches no card is never cleared, and neither are schedule and attendance ones, because their wording is not known yet.
+   A message, grade or attendance event it names becomes a card even on the first look, or when Webtop's notification arrives after Scholix already saved that event in its snapshot. Once the launcher answers `ok` or `dismissed` for that card, Scholix clears the notification (and if a saved card already answers a newly posted notification, `WebtopListener` clears it immediately). Schedule notifications are matched by schedule topic words (excluding lesson-event attendance alerts) and the day when given. A notification that matches no card stays where it is.
 
    **Without notification access**, the launcher's hint does the same job and nothing is cleared: Feldman Launcher sees a notification from `com.smartschool.webtop` (Webtop's Android app, checked in [webtop-sign-in.md](webtop-sign-in.md)). It sends the explicit broadcast `com.feldman.launcher.action.REFRESH_CONTEXT_CARDS` to `LauncherRefreshReceiver`. The receiver is exported and declares `com.feldman.launcher.watch_notifications` in its meta-data. The extras are `launcher_package`, `reason` (`notification`, `startup`, `unlock` or `approval`) and `notification_package`. The notification's text is never passed.
 2. **Treat it as a hint.** Any app can send the broadcast, so the receiver ignores it unless all of these hold:
