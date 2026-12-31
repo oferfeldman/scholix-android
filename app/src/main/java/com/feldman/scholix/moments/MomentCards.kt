@@ -10,7 +10,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 /** Which Scholix page a card opens. */
-enum class CardPage { GRADES, SCHEDULE, ATTENDANCE, MESSAGES }
+enum class CardPage { GRADES, SCHEDULE, ATTENDANCE, MESSAGES, HOMEWORK }
 
 /**
  * A launcher card, before it becomes the launcher's Bundle (LauncherCards). Kept plain so it can be
@@ -92,6 +92,7 @@ object MomentCards {
                 is Moment.ScheduleDay -> listOf(schedule(providerId, moment, now, zone, today))
                 is Moment.Attendance -> attendance(providerId, moment.events, now)
                 is Moment.Messages -> messages(providerId, moment.messages, now)
+                is Moment.Homework -> homework(providerId, moment.items, now)
             }
         }
 
@@ -161,6 +162,45 @@ object MomentCards {
             expiresAt = now + DAY_MS, dismissOnOpen = true))
     }
 
+    private fun homework(providerId: String, items: List<HomeworkRow>, now: Long): List<CardSpec> {
+        if (items.size <= 2) return items.map { h ->
+            val due = shortDate(h.due)
+            val summary = h.text.replace(Regex("\\s+"), " ").trim()
+            CardSpec(
+                id = "homework:" + hash(providerId, h.id.toString()),
+                providerId = providerId,
+                page = CardPage.HOMEWORK,
+                title = h.subject.ifBlank { "New homework" },
+                subtitle = listOf(summary, due).filter { it.isNotBlank() }.joinToString(" · "),
+                publicTitle = "New homework",
+                rows = listOf(CardRow(text = summary.ifBlank { h.subject }, lead = due, note = h.teacher)),
+                expiresAt = now + DAY_MS,
+                dismissOnOpen = true,
+                item = h.id.toString(),
+            )
+        }
+        return listOf(CardSpec(
+            id = "homework:" + hash(providerId, *items.map { it.id.toString() }.toTypedArray()),
+            providerId = providerId,
+            page = CardPage.HOMEWORK,
+            title = "${items.size} new homework",
+            subtitle = items.map { it.subject }.distinct().joinToString(", "),
+            publicTitle = "New homework",
+            rows = items.map { h ->
+                CardRow(
+                    text = h.subject.ifBlank { "Homework" },
+                    lead = shortDate(h.due),
+                    note = h.text.replace(Regex("\\s+"), " ").trim(),
+                    mark = Mark.NEW,
+                    color = "#%06X".format(scheduleColor(h.subject).color.toArgb() and 0xFFFFFF),
+                    icon = subjectIconName(h.subject),
+                )
+            },
+            expiresAt = now + DAY_MS,
+            dismissOnOpen = true,
+        ))
+    }
+
     /** The day as dd/MM/yyyy, the way Webtop's app writes it, or null when [date] is something else. */
     fun day(date: String): String? = Regex("""(\d{4})-(\d{2})-(\d{2}).*""").matchEntire(date)?.destructured?.let { (y, m, d) -> "$d/$m/$y" }
         ?: date.takeIf { Regex("""\d{2}/\d{2}/\d{4}""").matches(it) }
@@ -202,7 +242,7 @@ object MomentCards {
     }
 
     /** Webtop dates come as dd/MM/yyyy or yyyy-MM-dd; the lead has room for 12 characters. */
-    private fun shortDate(date: String): String = when {
+    fun shortDate(date: String): String = when {
         Regex("""\d{4}-\d{2}-\d{2}.*""").matches(date) -> date.substring(8, 10) + "/" + date.substring(5, 7)
         Regex("""\d{2}/\d{2}/\d{4}""").matches(date) -> date.substring(0, 5)
         else -> date.take(12)

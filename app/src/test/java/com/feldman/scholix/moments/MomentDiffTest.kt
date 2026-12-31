@@ -294,4 +294,66 @@ class MomentDiffTest {
         assertTrue(note.isAbout(AttendanceEvent("אי הכנת שיעורי בית", "2026-12-31", "מתמטיקה", "T", "")))
         assertFalse(note.isAboutSchedule("2026-12-31"))
     }
+
+    @Test fun realHomeworkNotificationMatchesHomeworkCardAndNotAttendanceOrSchedule() {
+        val note = WebtopNote("hw",
+            "עופר, שיעורי בית חדשים באנגלית 5 יח``ל: High Five book:    Page 50 exercise B1 & 2.    Page 58 exerc… · להגשה שני 04/01",
+            "שיעורי בית חדשים", 0)
+        val raw = JSONObject().put("items", JSONArray()
+            .put(JSONObject().put("id", 9207701L).put("subjectName", "אנגלית 5 יח``ל").put("teacherName", "מיציקוב ניקול")
+                .put("text", "High Five book:\r\n\r\nPage 50 exercise B1 & 2.\r\n\r\nPage 58 exercise B.")
+                .put("due", "2027-01-04T14:00:00").put("lessonDate", "2026-12-31T00:00:00").put("isDone", false))
+            .put(JSONObject().put("id", 8737298L).put("subjectName", "אנגלית 5 יח``ל").put("teacherName", "מיציקוב ניקול")
+                .put("text", "Vocabulary in Focus page 34 exercises 1&2 for Monday!")
+                .put("due", "2026-12-28T14:00:00").put("lessonDate", "2026-12-24T00:00:00").put("isDone", false)))
+        val parsed = MomentParse.homework(raw)
+        assertEquals("אנגלית 5 יח\"ל", parsed[0].subject)
+        assertTrue(note.isAboutHomework())
+        assertTrue(note.isAbout(parsed[0]))
+        assertFalse("older assignment in same subject must not match", note.isAbout(parsed[1]))
+        assertFalse(note.isAboutAttendance())
+        assertFalse(note.isAboutSchedule("2026-12-31"))
+
+        // Even on first look (no previous homework snapshot), Webtop's notification names it so a card is emitted.
+        val firstLook = MomentDiff.update(Snapshot(), fetched().copy(homework = Result.success(parsed)), "2026-12-31", listOf(note))
+        assertEquals(listOf(9207701L), (firstLook.moments.single() as Moment.Homework).items.map { it.id })
+        val card = MomentCards.build("p", firstLook.moments, 0, ZoneId.of("Asia/Jerusalem"), LocalDate.parse("2026-12-31")).single()
+        assertEquals(CardPage.HOMEWORK, card.page)
+        assertEquals("אנגלית 5 יח\"ל", card.title)
+        assertEquals("9207701", card.item)
+        assertTrue(note.isAbout(card))
+
+        // Once marked done on Webtop, the notification is cleared without creating a new card.
+        val doneList = listOf(parsed[0].copy(isDone = true), parsed[1])
+        val afterDone = MomentDiff.update(firstLook.snapshot, fetched().copy(homework = Result.success(doneList)), "2026-12-31", listOf(note))
+        assertTrue(afterDone.moments.isEmpty())
+        assertEquals(listOf(note), afterDone.read)
+    }
+
+    @Test fun webtopHomeworkGroupingAndDoneToggle() {
+        val today = LocalDate.parse("2026-12-31")
+        val weekEnd = LocalDate.parse("2027-01-02")
+        val overdue = com.feldman.scholix.webtop.WebtopHomeworkItem(1, 1605, "אנגלית", "T", false, "Old", "", "2026-12-22T00:00:00", 1, "2026-12-28T14:00:00", 6, true, 0, false, "", "", false, false)
+        val dueToday = overdue.copy(id = 2, due = "2026-12-31T11:00:00")
+        val upcoming = overdue.copy(id = 3, due = "2027-01-04T14:00:00")
+        val done = overdue.copy(id = 4, isDone = true)
+        val groups = com.feldman.scholix.webtop.WebtopHomeworkGrouping.groupByDue(listOf(upcoming, done, overdue, dueToday), today, weekEnd)
+        assertEquals(listOf(
+            com.feldman.scholix.webtop.HomeworkDueBucket.OVERDUE,
+            com.feldman.scholix.webtop.HomeworkDueBucket.TODAY,
+            com.feldman.scholix.webtop.HomeworkDueBucket.UPCOMING,
+            com.feldman.scholix.webtop.HomeworkDueBucket.DONE,
+        ), groups.map { it.first })
+
+        val snap = com.feldman.scholix.webtop.WebtopHomeworkSnapshot(
+            weekStart = "2026-12-27T00:00:00+02:00", weekEnd = "2027-01-02T00:00:00+02:00",
+            today = "2026-12-31T00:00:00+02:00", weekDone = 0, weekTotal = 2,
+            items = listOf(overdue, dueToday),
+            subjects = listOf(com.feldman.scholix.webtop.WebtopHomeworkSubject(1605, "אנגלית", 2)),
+        )
+        val toggled = com.feldman.scholix.webtop.WebtopHomeworkGrouping.applyDoneLocally(snap, 2L, true)
+        assertEquals(1, toggled.weekDone)
+        assertEquals(1, toggled.subjects.single().openCount)
+        assertTrue(toggled.items.first { it.id == 2L }.isDone)
+    }
 }

@@ -75,6 +75,8 @@ fun HomePage(onNavigate: MotionNavigator) {
                 onClick = { onNavigate(AppDest.Attendance) })
             if (selectedProvider.suportsGrades) PageItem(title = "Grades",
                 onClick = { state.onScopeSelected(ProviderGrades(selectedProvider.id)) })
+            if (selectedProvider is com.feldman.scholix.api.platforms.WebtopPlatform) PageItem(title = "Assignments",
+                onClick = { onNavigate(AppDest.Homework) })
             PageItem(title = "Messages", onClick = { onNavigate(AppDest.Messages) })
         }
         Item {

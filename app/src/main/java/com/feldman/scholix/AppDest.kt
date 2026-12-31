@@ -115,6 +115,7 @@ sealed class AppDest : MotionDest {
     @Serializable
     @Parcelize
     data object Homework : AppDest() {
+        @IgnoredOnParcel @Transient override val pane = MotionPaneType.LIST
         @IgnoredOnParcel @Transient override val label = "Assignments"
         @IgnoredOnParcel @Transient override val icon = MotionIcons.Outlined.Assignment
         @IgnoredOnParcel @Transient override val filledIcon = R.drawable.ic_docs
@@ -150,6 +151,21 @@ sealed class AppDest : MotionDest {
                 }
             }
             com.feldman.scholix.openu.OpenUAssignmentPage(providerId, assignmentKey, scopedNavigator, onBack)
+        }
+    }
+
+    /** One Webtop homework assignment's full details, attachments, and done toggle. */
+    @Serializable
+    @Parcelize
+    data class WebtopAssignment(val providerId: String = "", val historyId: Long = 0L) : AppDest() {
+        @IgnoredOnParcel @Transient override val label = "Homework"
+        @IgnoredOnParcel @Transient override val parent: MotionDest = Homework
+        @IgnoredOnParcel @Transient override val pane = MotionPaneType.DETAIL
+        @IgnoredOnParcel @Transient override val showNavigation = false
+        @Composable
+        override fun Content(onNavigate: MotionNavigator, onBack: () -> Unit, searchQuery: String,
+                             onFabAction: ((() -> Unit) -> Unit) -> Unit) {
+            com.feldman.scholix.webtop.WebtopAssignmentDetailPage(providerId, historyId, onBack)
         }
     }
 

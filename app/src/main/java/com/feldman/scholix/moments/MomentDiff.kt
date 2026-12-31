@@ -36,6 +36,17 @@ data class AttendanceEvent(val type: String, val date: String, val subject: Stri
 /** One message in the inbox, as the list shows it. Its body stays unread: fetching it tells the sender it was read. */
 data class MessageRow(val id: String, val sender: String, val subject: String, val time: String, val read: Boolean, val files: Boolean)
 
+/** One homework assignment from Webtop's `assignmentsHomework/GetByDue`. */
+data class HomeworkRow(
+    val id: Long,
+    val subject: String,
+    val text: String,
+    val due: String,
+    val teacher: String,
+    val lessonDate: String,
+    val isDone: Boolean,
+)
+
 /** A fetch that came back as Webtop's error result (`login_failed`, `server_unreachable`, ...). */
 class FetchError(val code: String) : Exception(code)
 
@@ -94,13 +105,35 @@ object MomentParse {
             o.optInt("hasRead") != 0, o.optInt("filesWereAttached") > 0)
     }
 
+    /** Homework items from `assignmentsHomework/GetByDue`. */
+    fun homework(data: JSONObject): List<HomeworkRow> {
+        if (data.has("error")) throw FetchError(data.optString("error"))
+        val arr = data.optJSONArray("items") ?: return emptyList()
+        val out = mutableListOf<HomeworkRow>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optLong("id", -1L)
+            if (id <= 0L) continue
+            out += HomeworkRow(
+                id = id,
+                subject = clean(o.optString("subjectName")),
+                text = clean(o.optString("text")).replace(Regex("\\s+"), " "),
+                due = clean(o.optString("due")),
+                teacher = clean(o.optString("teacherName")),
+                lessonDate = clean(o.optString("lessonDate")),
+                isDone = o.optBoolean("isDone", false),
+            )
+        }
+        return out
+    }
+
     private fun gradeText(value: Any?): String = when (value) {
         is Number -> value.toDouble().let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }
         null, JSONObject.NULL -> ""
         else -> value.toString().trim().removeSuffix(".0")
     }
 
-    private fun clean(text: String) = text.takeUnless { it == "null" }.orEmpty().replace("\u200E", "").replace("\u200F", "")
+    private fun clean(text: String) = text.takeUnless { it == "null" }.orEmpty().replace("``", "\"").replace("\u200E", "").replace("\u200F", "")
         .replace("\u202A", "").replace("\u202B", "").replace("\u202C", "").trim()
 }
 
@@ -111,6 +144,7 @@ data class Snapshot(
     val attendance: List<AttendanceEvent>? = null,
     /** Ids of the messages seen, newest first. */
     val messages: List<String>? = null,
+    val homework: List<HomeworkRow>? = null,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         grades?.let { rows -> put("grades", JSONArray(rows.map { JSONArray(listOf(it.subject, it.name, it.date, it.grade)) })) }
@@ -124,6 +158,12 @@ data class Snapshot(
         })
         attendance?.let { list -> put("attendance", JSONArray(list.map { JSONArray(listOf(it.type, it.date, it.subject, it.teacher, it.remark)) })) }
         messages?.let { put("messages", JSONArray(it)) }
+        homework?.let { list ->
+            put("homework", JSONArray(list.map {
+                JSONObject().put("i", it.id).put("s", it.subject).put("t", it.text).put("d", it.due)
+                    .put("p", it.teacher).put("l", it.lessonDate).put("x", it.isDone)
+            }))
+        }
     }
 
     companion object {
@@ -146,7 +186,13 @@ data class Snapshot(
                 }
             }
             val messages = json.optJSONArray("messages")?.let { a -> (0 until a.length()).map { a.optString(it) } }
-            return Snapshot(grades, days, attendance, messages)
+            val homework = json.optJSONArray("homework")?.let { a ->
+                (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map {
+                    HomeworkRow(it.optLong("i"), it.optString("s"), it.optString("t"), it.optString("d"),
+                        it.optString("p"), it.optString("l"), it.optBoolean("x"))
+                }
+            }
+            return Snapshot(grades, days, attendance, messages, homework)
         }
     }
 }
@@ -157,6 +203,7 @@ data class Fetched(
     val days: Map<String, Result<List<Lesson>>>,
     val attendance: Result<List<AttendanceEvent>>,
     val messages: Result<List<MessageRow>> = Result.failure(FetchError("not_fetched")),
+    val homework: Result<List<HomeworkRow>> = Result.failure(FetchError("not_fetched")),
 )
 
 /** A grade that is new, or whose value changed (`previous`). `occurrence` tells same-named tests apart. */
@@ -171,6 +218,7 @@ sealed class Moment {
     data class ScheduleDay(val date: String, val rows: List<LessonRow>) : Moment()
     data class Attendance(val events: List<AttendanceEvent>) : Moment()
     data class Messages(val messages: List<MessageRow>) : Moment()
+    data class Homework(val items: List<HomeworkRow>) : Moment()
 }
 
 /** [read] are the notifications about messages that have been read since: no news, but nothing left to say either. */
@@ -214,10 +262,23 @@ object MomentDiff {
             messages.filter { row -> !row.read && (row in fresh || notes.any { it.isAbout(row) }) }
                 .takeIf { it.isNotEmpty() }?.let { moments += Moment.Messages(it) }
         }
+        val homework = fetched.homework.getOrNull()
+        if (homework != null) {
+            val prevById = previous.homework?.associateBy { it.id }
+            val fresh = if (prevById == null) emptyList() else homework.filter { row ->
+                !row.isDone && (row.id !in prevById || prevById[row.id]?.text != row.text || prevById[row.id]?.due != row.due)
+            }
+            val named = homework.filter { row -> !row.isDone && fresh.none { it.id == row.id } && notes.any { it.isAbout(row) } }
+            (fresh + named).takeIf { it.isNotEmpty() }?.let { moments += Moment.Homework(it) }
+        }
         return Update(Snapshot(grades ?: previous.grades, days, attendance ?: previous.attendance,
-            messages?.let { rows -> (rows.map { it.id } + previous.messages.orEmpty()).distinct().take(200) } ?: previous.messages), moments,
+            messages?.let { rows -> (rows.map { it.id } + previous.messages.orEmpty()).distinct().take(200) } ?: previous.messages,
+            homework ?: previous.homework), moments,
             // The newest message a notification fits decides: the same person may send the same subject twice.
-            notes.filter { note -> messages?.firstOrNull { note.isAbout(it) }?.read == true })
+            notes.filter { note ->
+                messages?.firstOrNull { note.isAbout(it) }?.read == true ||
+                    homework?.firstOrNull { note.isAbout(it) }?.isDone == true
+            })
     }
 
     /**

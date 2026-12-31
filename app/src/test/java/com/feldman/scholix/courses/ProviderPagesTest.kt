@@ -25,13 +25,13 @@ class ProviderPagesTest {
         assertFalse(AppDest.Messages in pages)
     }
 
-    @Test fun webtopOffersSchoolPagesWithoutUniversityAssignments() {
+    @Test fun webtopOffersSchoolPagesIncludingHomework() {
         val pages = supportedProviderPages(WebtopPlatform())
         assertTrue(AppDest.Attendance in pages)
         assertTrue(AppDest.Schedule in pages)
         assertTrue(AppDest.Grades in pages)
         assertTrue(AppDest.Messages in pages)
-        assertFalse(AppDest.Homework in pages)
+        assertTrue(AppDest.Homework in pages)
         assertFalse(AppDest.Materials in pages)
     }
 

@@ -157,6 +157,7 @@ object WebtopMoments {
         is Moment.Messages -> moment.messages.take(8).any { isAbout(it) }
         is Moment.ScheduleDay -> isAboutSchedule(moment.date)
         is Moment.Attendance -> moment.events.any { isAbout(it) } || isAboutAttendance()
+        is Moment.Homework -> moment.items.take(8).any { isAbout(it) } || isAboutHomework()
     }
 
     /** Clears a newly posted Webtop notification immediately if an already-saved card answers it. Returns true if cleared. */
@@ -254,6 +255,7 @@ private class WebtopSource(private val context: Context, private val platform: W
                     it.copy(sender = MessageHtml.plainText(it.sender).trim(), subject = MessageHtml.plainText(it.subject).trim())
                 }
             },
+            homework = attempt { MomentParse.homework(platform.getHomeworkByDue()) },
         )
     }
 

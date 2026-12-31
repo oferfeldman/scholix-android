@@ -39,9 +39,11 @@ import com.feldman.scholix.R
 import com.feldman.scholix.LocalAppState
 import com.feldman.scholix.api.platforms.GoogleClassroomPlatform
 import com.feldman.scholix.api.platforms.OpenAUPlatform
+import com.feldman.scholix.api.platforms.WebtopPlatform
 import com.feldman.scholix.openu.OpenUAssignmentsRepository
 import com.feldman.scholix.ui.components.CoursePickerBar
 import com.feldman.scholix.ui.components.SettingsTopBar
+import com.feldman.scholix.ui.components.providerLabel
 import com.feldman.scholix.openu.course.CourseRow
 import com.feldman.scholix.openu.course.moduleLabel
 import com.feldman.scholix.openu.course.moduleSymbol
@@ -59,7 +61,20 @@ fun LemidaPage(searchQuery: String = "", onNavigate: com.feldman.motion.MotionNa
     val context = LocalContext.current
     val repo = remember(context) { LemidaRepository(context) }
     val app = LocalAppState.current
-    val providers = (if (courseProviderId == null) app.scopedPlatforms else app.platforms).filter { it is GoogleClassroomPlatform || it is OpenAUPlatform }
+    val scoped = if (courseProviderId == null) app.scopedPlatforms else app.platforms
+    val webtopOnly = courseProviderId == null && scoped.singleOrNull() is WebtopPlatform
+    if (webtopOnly) {
+        val webtop = scoped.single() as WebtopPlatform
+        com.feldman.scholix.webtop.WebtopHomeworkPage(
+            provider = webtop,
+            searchQuery = searchQuery,
+            onNavigate = onNavigate,
+            filesOnly = filesOnly,
+            onBack = onBack,
+        )
+        return
+    }
+    val providers = scoped.filter { it is GoogleClassroomPlatform || it is OpenAUPlatform || it is WebtopPlatform }
     val snapshot by repo.snapshots.collectAsStateWithLifecycle(initialValue = remember(repo) { repo.cachedSnapshot() })
     if (courseProviderId != null) {
         if (courseProviderId.startsWith("lemida:")) {
@@ -86,13 +101,19 @@ fun LemidaPage(searchQuery: String = "", onNavigate: com.feldman.motion.MotionNa
     val refreshedCourses = remember { mutableStateMapOf<String, List<JSONObject>>() }
     val cachedCourses = remember(app.preloadedCourses, app.platforms, app.selectedProviderId) {
         providers.associate { provider ->
-            val saved = if (provider is OpenAUPlatform) OpenUAssignmentsRepository(context, provider).cachedCourses()
-                else (provider as GoogleClassroomPlatform).coursesList.toList()
+            val saved = when (provider) {
+                is OpenAUPlatform -> OpenUAssignmentsRepository(context, provider).cachedCourses()
+                is GoogleClassroomPlatform -> provider.coursesList.toList()
+                else -> emptyList()
+            }
             provider.id to saved.ifEmpty { app.preloadedCourses.filter { it.optString("platformId") == provider.id } }
         }
     }
     val courses = providers.flatMap { provider ->
-        (refreshedCourses[provider.id] ?: cachedCourses[provider.id]).orEmpty().map { course ->
+        if (provider is WebtopPlatform) {
+            listOf(JSONObject().put("platformId", provider.id).put("courseKey", "")
+                .put("name", provider.providerLabel()).put("platformName", "Webtop"))
+        } else (refreshedCourses[provider.id] ?: cachedCourses[provider.id]).orEmpty().map { course ->
             JSONObject(course.toString()).put("platformId", provider.id)
                 .put("courseKey", course.optString("courseKey").ifBlank { course.optString("id") })
         }.ifEmpty { listOf(JSONObject().put("platformId", provider.id).put("courseKey", "")
@@ -135,6 +156,14 @@ fun LemidaPage(searchQuery: String = "", onNavigate: com.feldman.motion.MotionNa
     }
     key(providerId) {
         when (val selected = providers.firstOrNull { it.id == providerId }) {
+            is WebtopPlatform -> com.feldman.scholix.webtop.WebtopHomeworkPage(
+                provider = selected,
+                searchQuery = searchQuery,
+                onNavigate = onNavigate,
+                coursePicker = coursePicker,
+                filesOnly = filesOnly,
+                onBack = onBack,
+            )
             is OpenAUPlatform -> if (filesOnly && courseKey != null) {
                 com.feldman.scholix.openu.course.OpenUCourseSection(selected, courseKey,
                     com.feldman.scholix.courses.CourseSectionKind.FILES, onNavigate, onBack ?: {},

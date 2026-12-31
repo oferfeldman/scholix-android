@@ -34,6 +34,7 @@ object LauncherCards {
                 CardPage.SCHEDULE -> R.drawable.ic_schedule
                 CardPage.ATTENDANCE -> R.drawable.ic_alarm
                 CardPage.MESSAGES -> R.drawable.ic_message
+                CardPage.HOMEWORK -> R.drawable.ic_docs
             })
             putLong("expires_at", card.expiresAt)
             putParcelable("action", openIntent(context, card))

@@ -1621,6 +1621,167 @@ class WebtopPlatform(
 
         return result
     }
+    /** Resolves encryptedStudentId + studyYear for the `assignmentsHomework` endpoints. */
+    private fun homeworkContext(year: Int?): Pair<String, Int>? {
+        val now = LocalDate.now()
+        val fallbackYear = if (now.monthValue >= 9) now.year + 1 else now.year
+        val requestedYear = year ?: fallbackYear
+        val settings = fetchPupilCardSettings(requestedYear)
+        val resolvedYear = settings?.currentStudyYear?.takeIf { it > 0 } ?: requestedYear
+        val encId = settings?.encryptedStudentId?.takeIf { it.isNotBlank() }
+            ?: studentId?.takeIf { it.isNotBlank() }
+            ?: return null
+        return encId to resolvedYear
+    }
+
+    private fun postAssignmentsHomework(endpoint: String, payload: JSONObject, retry: Boolean = true): JSONObject {
+        return try {
+            val request = Request.Builder()
+                .url("https://webtopserver.smartschool.co.il/server/api/assignmentsHomework/$endpoint")
+                .addHeader("Cookie", _cookies ?: "")
+                .addHeader("Origin", "https://webtop.smartschool.co.il")
+                .addHeader("Referer", "https://webtop.smartschool.co.il/")
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            _client.newCall(request).execute().use { response ->
+                val body = response.body.string()
+                if (response.code == 403 && body.contains("\"blocked\":true")) {
+                    return JSONObject().put("error", "blocked")
+                }
+                if (response.code == 401 || response.code == 403) {
+                    loggedIn = false
+                    if (retry && refreshCookies()) return postAssignmentsHomework(endpoint, payload, retry = false)
+                    return JSONObject().put("error", "login_failed")
+                }
+                if (!response.isSuccessful) {
+                    Log.w("WebtopPlatform", "assignmentsHomework/$endpoint HTTP ${response.code}")
+                    return JSONObject().put("error", "server_unreachable")
+                }
+                val json = JSONObject(body)
+                if (!json.optBoolean("status", false)) {
+                    val desc = json.optString("errorDescription").ifBlank { "server_unreachable" }
+                    return JSONObject().put("error", desc)
+                }
+                json
+            }
+        } catch (e: Exception) {
+            Log.e("WebtopPlatform", "Failed assignmentsHomework/$endpoint", e)
+            JSONObject().put("error", "server_unreachable")
+        }
+    }
+
+    /** Upcoming, overdue and recent homework sorted by due date (`assignmentsHomework/GetByDue`). */
+    fun getHomeworkByDue(year: Int? = null): JSONObject {
+        val (encId, resolvedYear) = homeworkContext(year)
+            ?: return JSONObject().put("error", if (loggedIn) "server_unreachable" else "login_failed")
+        val payload = JSONObject().put("id", encId).put("year", resolvedYear).put("previousLogin", JSONObject.NULL)
+        val res = postAssignmentsHomework("GetByDue", payload)
+        if (res.has("error")) return res
+        return res.optJSONObject("data") ?: JSONObject().put("error", "server_unreachable")
+    }
+
+    /** All student subjects with their open homework count (`assignmentsHomework/GetSubjects`). */
+    fun getHomeworkSubjects(year: Int? = null): JSONArray {
+        val (encId, resolvedYear) = homeworkContext(year)
+            ?: return JSONArray().put(JSONObject().put("error", if (loggedIn) "server_unreachable" else "login_failed"))
+        val payload = JSONObject().put("id", encId).put("year", resolvedYear)
+        val res = postAssignmentsHomework("GetSubjects", payload)
+        if (res.has("error")) return JSONArray().put(res)
+        return res.optJSONArray("data") ?: JSONArray()
+    }
+
+    /** Paginated homework history for a single subject (`assignmentsHomework/GetBySubject`). */
+    fun getHomeworkBySubject(
+        subjectId: Int,
+        cursorLessonDate: String? = null,
+        cursorId: Long? = null,
+        year: Int? = null,
+    ): JSONObject {
+        val (encId, resolvedYear) = homeworkContext(year)
+            ?: return JSONObject().put("error", if (loggedIn) "server_unreachable" else "login_failed")
+        val payload = JSONObject()
+            .put("id", encId)
+            .put("year", resolvedYear)
+            .put("subjectId", subjectId)
+            .put("cursorLessonDate", cursorLessonDate ?: JSONObject.NULL)
+            .put("cursorId", cursorId ?: JSONObject.NULL)
+            .put("previousLogin", JSONObject.NULL)
+        val res = postAssignmentsHomework("GetBySubject", payload)
+        if (res.has("error")) return res
+        return res.optJSONObject("data") ?: JSONObject().put("error", "server_unreachable")
+    }
+
+    /** Full details, attachments and lesson materials for one homework item (`assignmentsHomework/GetAssignment`). */
+    fun getHomeworkDetail(historyId: Long, year: Int? = null): JSONObject {
+        val (encId, resolvedYear) = homeworkContext(year)
+            ?: return JSONObject().put("error", if (loggedIn) "server_unreachable" else "login_failed")
+        val payload = JSONObject()
+            .put("id", encId)
+            .put("year", resolvedYear)
+            .put("historyId", historyId)
+            .put("previousLogin", JSONObject.NULL)
+        val res = postAssignmentsHomework("GetAssignment", payload)
+        if (res.has("error")) return res
+        return res.optJSONObject("data") ?: JSONObject().put("error", "server_unreachable")
+    }
+
+    /** Marks a homework item done or undone on Webtop (`assignmentsHomework/SetDone`). */
+    fun setHomeworkDone(historyId: Long, isDone: Boolean, year: Int? = null): JSONObject {
+        val (encId, resolvedYear) = homeworkContext(year)
+            ?: return JSONObject().put("error", if (loggedIn) "server_unreachable" else "login_failed")
+        val payload = JSONObject()
+            .put("id", encId)
+            .put("year", resolvedYear)
+            .put("historyId", historyId)
+            .put("isDone", isDone)
+        val res = postAssignmentsHomework("SetDone", payload)
+        if (res.has("error")) return res
+        return res.optJSONObject("data") ?: JSONObject().put("error", "server_unreachable")
+    }
+
+    /** Homework attachments and lesson files (`assignmentsHomework/GetFiles`). */
+    fun getHomeworkFiles(
+        subjectId: Int? = null,
+        search: String? = null,
+        cursorLessonDate: String? = null,
+        cursorFileId: Long? = null,
+        year: Int? = null,
+    ): JSONObject {
+        val (encId, resolvedYear) = homeworkContext(year)
+            ?: return JSONObject().put("error", if (loggedIn) "server_unreachable" else "login_failed")
+        val payload = JSONObject()
+            .put("id", encId)
+            .put("year", resolvedYear)
+            .put("subjectId", subjectId ?: JSONObject.NULL)
+            .put("search", search?.trim()?.ifBlank { null } ?: JSONObject.NULL)
+            .put("cursorLessonDate", cursorLessonDate ?: JSONObject.NULL)
+            .put("cursorFileId", cursorFileId ?: JSONObject.NULL)
+        val res = postAssignmentsHomework("GetFiles", payload)
+        if (res.has("error")) return res
+        return res.optJSONObject("data") ?: JSONObject().put("error", "server_unreachable")
+    }
+
+    /** Downloads a Webtop file into a temporary cache file using the current session cookies. */
+    suspend fun downloadHomeworkFileToCache(context: Context, url: String, fileName: String): java.io.File? {
+        if (url.isBlank()) return null
+        return withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val request = Request.Builder()
+                    .url(url)
+                    .apply { if (!_cookies.isNullOrBlank()) addHeader("Cookie", _cookies!!) }
+                    .build()
+                _client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@runCatching null
+                    val bytes = response.body.bytes()
+                    if (bytes.size <= 1) return@runCatching null // Webtop returns 1 byte for FileNotFound
+                    val safeName = fileName.replace(Regex("[/\\\\:*?\"<>|]"), "_").ifBlank { "webtop_file" }
+                    val dir = java.io.File(context.cacheDir, "webtop_files").apply { mkdirs() }
+                    java.io.File(dir, "${System.currentTimeMillis()}_$safeName").apply { writeBytes(bytes) }
+                }
+            }.getOrNull()
+        }
+    }
+
     override suspend fun downloadAttachment(context: Context, attachment: JSONObject): Boolean {
         val url = attachment.optString("url", "")
         val name = attachment.optString("name", "attachment.bin")
@@ -1629,8 +1790,7 @@ class WebtopPlatform(
         return try {
             val request = Request.Builder()
                 .url(url)
-                // add any headers or cookies if needed:
-                // .addHeader("Authorization", "Bearer $token")
+                .apply { if (!_cookies.isNullOrBlank() && "smartschool.co.il" in url) addHeader("Cookie", _cookies!!) }
                 .build()
 
             _client.newCall(request).execute().use { response ->

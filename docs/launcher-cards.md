@@ -5,7 +5,8 @@ Requested by the user on 30 December 2026 (from the Feldman Launcher thread). Wh
 - a new or changed grade: its grade in that test;
 - a changed schedule: the new day;
 - a new attendance event;
-- a new message: its subject and sender (added the same day, with the listener below).
+- a new message: its subject and sender (added the same day, with the listener below);
+- new or updated homework: its subject, instructions, due date and teacher (opens the Webtop homework detail page directly).
 
 Scholix never posts a notification of its own for this.
 
@@ -14,7 +15,8 @@ Scholix never posts a notification of its own for this.
 1. **The notification.** `WebtopListener` is Scholix's own notification listener. It ignores every app but `com.smartschool.webtop`, and works once Scholix has notification access. Each Webtop notification starts one look, and the look knows what it says (`WebtopNote`):
    - message: title `<name>, נושא: <subject>`, text `הודעה חדשה מאת <sender>`;
    - grade: `נרשם לך ציון ב<test> ב<subject> בתאריך <dd/MM/yyyy>`;
-   - attendance / lesson event: title `<name>, נרשם לך <type> ב<subject> ב-<dd/MM/yyyy> בשיעור <n> ...`, text `נרשם לך אירוע שיעור חדש: <type>`.
+   - attendance / lesson event: title `<name>, נרשם לך <type> ב<subject> ב-<dd/MM/yyyy> בשיעור <n> ...`, text `נרשם לך אירוע שיעור חדש: <type>`;
+   - homework: title `<name>, שיעורי בית חדשים ב<subject>: <snippet> · להגשה <day> <dd/MM>`, text `שיעורי בית חדשים`.
 
    A message, grade or attendance event it names becomes a card even on the first look, or when Webtop's notification arrives after Scholix already saved that event in its snapshot. Once the launcher answers `ok` or `dismissed` for that card, Scholix clears the notification (and if a saved card already answers a newly posted notification, `WebtopListener` clears it immediately). Schedule notifications are matched by schedule topic words (excluding lesson-event attendance alerts) and the day when given. A notification that matches no card stays where it is.
 

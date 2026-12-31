@@ -686,6 +686,7 @@ fun MainScreen(
             AppDest.Messages,
             AppDest.MessageDetail("", ""),
             AppDest.OpenUAssignment("", ""),
+            AppDest.WebtopAssignment(),
             AppDest.LemidaAssignment(),
             AppDest.OpenUAttachment("", "", ""),
             AppDest.OpenUDraftHelp,
@@ -793,10 +794,16 @@ fun MainScreen(
             com.feldman.scholix.moments.CardPage.SCHEDULE -> AppDest.Schedule
             com.feldman.scholix.moments.CardPage.ATTENDANCE -> AppDest.Attendance
             com.feldman.scholix.moments.CardPage.MESSAGES -> AppDest.Messages
+            com.feldman.scholix.moments.CardPage.HOMEWORK -> AppDest.Homework
         }
         navigateFromUser(destination, topLevel = true, providerId = request.providerId.takeIf { id -> platforms.any { it.id == id } })
         if (request.page == com.feldman.scholix.moments.CardPage.MESSAGES && request.item.isNotEmpty())
             navigateFromUser(AppDest.MessageDetail(request.providerId, request.item))
+        if (request.page == com.feldman.scholix.moments.CardPage.HOMEWORK) {
+            request.item.toLongOrNull()?.takeIf { it > 0L }?.let { historyId ->
+                navigateFromUser(AppDest.WebtopAssignment(request.providerId, historyId))
+            }
+        }
         com.feldman.scholix.moments.CardLinks.consume(request)
     }
     val currentScreen = backStack.backStack.lastOrNull() ?: startDestination
